@@ -264,11 +264,12 @@ async function monitorBoard(settings) {
             console.log(`Изменение приоритета для ${issueKey}: ${currentPriority} → ${targetPriority} (цепочка)`);
             await jiraApi.updateIssuePriority(issueKey, targetPriorityObj.id);
             
-            await NotificationManager.notifyPriorityChange(
-              issueKey,
+            await NotificationManager.notifyPriorityChanged(
+              issue,
               currentPriority,
               targetPriority,
-              item.formattedTime
+              item.formattedTime,
+              settings.jiraUrl
             );
             
             // Сохраняем в историю
