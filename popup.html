@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Jira Kanban Monitor</title>
+  <link rel="stylesheet" href="styles/popup.css">
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>Jira Kanban Monitor</h1>
+      <div class="status-badge" id="monitoringStatus">
+        <span class="status-dot"></span>
+        <span class="status-text">Загрузка...</span>
+      </div>
+    </header>
+    
+    <main>
+      <!-- Быстрые действия -->
+      <div class="section quick-actions">
+        <button id="checkNowBtn" class="btn btn-primary">
+          🔍 Проверить сейчас
+        </button>
+        <button id="settingsBtn" class="btn btn-secondary">
+          ⚙️ Настройки
+        </button>
+      </div>
+
+      <!-- Статистика -->
+      <div class="section stats" id="statsSection">
+        <h2>📊 Статистика</h2>
+        <div class="stats-grid">
+          <div class="stat-item">
+            <div class="stat-value" id="lastCheckTime">-</div>
+            <div class="stat-label">Последняя проверка</div>
+          </div>
+          <div class="stat-item">
+            <div class="stat-value" id="processedCount">0</div>
+            <div class="stat-label">Обработано задач</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Последние действия -->
+      <div class="section recent-actions" id="recentActionsSection" style="display: none;">
+        <div class="section-header">
+          <h2>📝 Последние действия</h2>
+          <button id="clearActionsBtn" class="btn-icon" title="Очистить список">
+            🗑️
+          </button>
+        </div>
+        <div id="recentActionsList" class="actions-list">
+          <!-- Действия будут добавлены динамически -->
+        </div>
+      </div>
+
+      <!-- Пустое состояние -->
+      <div class="section empty-state" id="emptyState" style="display: none;">
+        <div class="empty-icon">📋</div>
+        <h3>Мониторинг не настроен</h3>
+        <p>Настройте параметры мониторинга для начала работы</p>
+        <button id="setupBtn" class="btn btn-primary">
+          Перейти к настройкам
+        </button>
+      </div>
+
+      <!-- Статус сообщения -->
+      <div id="statusMessage" class="status-message"></div>
+    </main>
+    
+    <footer>
+      <div class="footer-links">
+        <a href="#" id="aboutLink" class="footer-link">О расширении</a>
+        <span class="separator">•</span>
+        <a href="#" id="helpLink" class="footer-link">Помощь</a>
+      </div>
+      <p class="version">v1.0.0</p>
+    </footer>
+  </div>
+  
+  <script src="popup.js"></script>
+</body>
+</html>

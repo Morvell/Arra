@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Настройки - Jira Kanban Monitor</title>
+  <link rel="stylesheet" href="styles/options.css">
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>⚙️ Настройки Jira Kanban Monitor</h1>
+      <p class="subtitle">Настройте мониторинг задач на Kanban доске</p>
+    </header>
+
+    <main>
+      <!-- Основные настройки -->
+      <section class="section">
+        <h2>Подключение к Jira</h2>
+        
+        <div class="form-group">
+          <label for="jiraUrl">URL Jira:</label>
+          <input 
+            type="text" 
+            id="jiraUrl" 
+            placeholder="https://jira.tochka.com/" 
+            value="https://jira.tochka.com/"
+          >
+          <small>Базовый URL вашего Jira сервера</small>
+        </div>
+
+        <div class="form-group">
+          <label for="boardId">ID доски:</label>
+          <div class="input-with-button">
+            <input 
+              type="text" 
+              id="boardId" 
+              placeholder="2358"
+              value="2358"
+            >
+            <button id="loadColumnsBtn" class="btn-icon-text" type="button" title="Загрузить колонки доски">
+              🔄 Загрузить колонки
+            </button>
+          </div>
+          <small>ID Kanban доски для мониторинга (по умолчанию: 2358). Можно найти в URL доски.</small>
+          <div id="columnsStatus" class="status-mini"></div>
+        </div>
+
+        <div class="form-group">
+          <label>Приоритеты:</label>
+          <button id="loadPrioritiesBtn" class="btn-icon-text" type="button" title="Загрузить приоритеты из Jira">
+            ⭐ Загрузить приоритеты
+          </button>
+          <small>Загрузите реальные названия приоритетов из вашей Jira (например, "Низкий", "Высокий")</small>
+          <div id="prioritiesStatus" class="status-mini"></div>
+        </div>
+
+        <button id="testConnection" class="btn btn-secondary">
+          🔗 Тестировать подключение
+        </button>
+        <div id="connectionStatus" class="status-message"></div>
+      </section>
+
+      <!-- Настройки мониторинга -->
+      <section class="section">
+        <h2>Настройки мониторинга</h2>
+        
+        <div class="form-group">
+          <label>Режим проверки:</label>
+          <select id="checkMode">
+            <option value="auto">Автоматически по расписанию</option>
+            <option value="manual">Только вручную</option>
+          </select>
+          <small>В ручном режиме проверка выполняется только при нажатии кнопки "Проверить сейчас"</small>
+        </div>
+        
+        <div class="form-group" id="checkIntervalGroup">
+          <label for="checkInterval">Частота автоматической проверки (минуты):</label>
+          <input 
+            type="number" 
+            id="checkInterval" 
+            placeholder="15"
+            min="1"
+            max="1440"
+            value="15"
+          >
+          <small>Укажите интервал от 1 до 1440 минут (1 день). По умолчанию: 15 минут.</small>
+        </div>
+      </section>
+
+      <!-- Правила мониторинга -->
+      <section class="section">
+        <h2>Правила мониторинга</h2>
+        <p class="description">
+          Добавьте правила для отслеживания времени задач в определенных колонках (статусах).
+          Когда задача находится в колонке дольше указанного времени, её приоритет будет автоматически повышен.
+        </p>
+
+        <div id="rulesContainer">
+          <!-- Правила будут добавлены динамически -->
+        </div>
+
+        <button id="addRule" class="btn btn-secondary">
+          ➕ Добавить правило
+        </button>
+      </section>
+
+      <!-- Действия -->
+      <section class="section actions">
+        <button id="saveSettings" class="btn btn-primary">
+          💾 Сохранить настройки
+        </button>
+        <button id="resetSettings" class="btn btn-danger">
+          🔄 Сбросить к значениям по умолчанию
+        </button>
+      </section>
+
+      <!-- Статус сохранения -->
+      <div id="saveStatus" class="status-message"></div>
+
+      <!-- Информация -->
+      <section class="section info">
+        <h3>ℹ️ Как это работает?</h3>
+        <ul>
+          <li>Расширение проверяет задачи на доске автоматически (если включен автоматический режим) или вручную</li>
+          <li>Для каждой задачи определяется время пребывания в текущем статусе</li>
+          <li>Если время превышает указанное в правиле, приоритет повышается до заданного уровня</li>
+          <li>Вы получите уведомление о каждом изменении приоритета</li>
+          <li>Расширение использует вашу существующую сессию Jira (необходимо быть авторизованным)</li>
+          <li><strong>Ручной режим:</strong> полезен для тестирования и дебага - проверки выполняются только при явном нажатии</li>
+        </ul>
+      </section>
+    </main>
+
+    <footer>
+      <p class="version">Jira Kanban Monitor v1.0.0</p>
+    </footer>
+  </div>
+
+  <script src="options.js"></script>
+</body>
+</html>
+
