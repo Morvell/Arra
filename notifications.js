@@ -20,7 +20,7 @@ class NotificationManager {
       type: 'basic',
       iconUrl: 'icons/icon128.png',
       title: `Приоритет повышен: ${issueKey}`,
-      message: `${issueSummary}\n\nВ статусе "${status}" уже ${timeInStatus}\nПриоритет: ${oldPriority} → ${newPriority}`,
+      message: `В статусе "${status}" уже ${timeInStatus}\nПриоритет: ${oldPriority} → ${newPriority}`,
       priority: 2,
       requireInteraction: true,
       buttons: [
