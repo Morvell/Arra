@@ -233,6 +233,69 @@ async function monitorBoard(settings) {
     for (const item of issuesRequiringAction) {
       const issue = item.issue;
       const issueKey = issue.key;
+      const rule = item.rule;
+      
+      // Проверяем тип правила
+      if (rule.ruleType === 'priority-chain') {
+        // Обработка правила цепочки
+        console.log(`[DEBUG] ${issueKey}: обработка по правилу цепочки`);
+        
+        const chainStep = item.chainStep;
+        const currentPriority = item.timeInfo.priority;
+        const targetPriority = chainStep.targetPriority;
+        const currentStatus = item.timeInfo.status;
+        
+        // Создаем ключ состояния для отслеживания
+        const stateKey = `${currentStatus}|${currentPriority}`;
+        
+        // Проверяем, не обрабатывали ли уже эту задачу в ТЕКУЩЕМ состоянии
+        const lastProcessedState = processedIssues[issueKey];
+        if (lastProcessedState === stateKey) {
+          console.log(`Задача ${issueKey} уже была обработана в состоянии (${currentStatus}, ${currentPriority}), пропускаем`);
+          continue;
+        }
+        
+        try {
+          // Меняем приоритет
+          const priorities = await jiraApi.getPriorities();
+          const targetPriorityObj = priorities.find(p => p.name === targetPriority);
+          
+          if (targetPriorityObj) {
+            console.log(`Изменение приоритета для ${issueKey}: ${currentPriority} → ${targetPriority} (цепочка)`);
+            await jiraApi.updateIssuePriority(issueKey, targetPriorityObj.id);
+            
+            await NotificationManager.notifyPriorityChange(
+              issueKey,
+              currentPriority,
+              targetPriority,
+              item.formattedTime
+            );
+            
+            // Сохраняем в историю
+            processedResults.push({
+              issueKey,
+              oldPriority: currentPriority,
+              newPriority: targetPriority,
+              status: currentStatus,
+              timeInStatus: item.formattedTime,
+              timestamp: new Date().toISOString()
+            });
+            
+            // Обновляем состояние обработки
+            const newStateKey = `${currentStatus}|${targetPriority}`;
+            processedIssues[issueKey] = newStateKey;
+            
+            console.log(`✅ Задача ${issueKey}: приоритет изменен ${currentPriority} → ${targetPriority}`);
+          }
+        } catch (error) {
+          console.error(`Ошибка при обработке задачи ${issueKey} по цепочке:`, error);
+          await NotificationManager.notifyError(`Ошибка обработки ${issueKey}: ${error.message}`);
+        }
+        
+        continue;
+      }
+      
+      // Обработка стандартных правил
       const currentStatus = item.timeInfo.status;
       const currentPriority = issue.fields.priority?.name || 'Medium';
       
@@ -251,7 +314,6 @@ async function monitorBoard(settings) {
       }
       
       try {
-        const rule = item.rule;
         const actionType = rule.actionType || 'priority';
         const currentPriority = issue.fields.priority?.name || 'Medium';
         const currentStatus = item.timeInfo.status;

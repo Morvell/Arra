@@ -44,6 +44,47 @@ class TimeCalculator {
   }
 
   /**
+   * Определяет время нахождения задачи в текущем приоритете
+   * @param {object} issue - Объект задачи с changelog
+   * @returns {object} - Информация о времени в приоритете
+   */
+  static getTimeInCurrentPriority(issue) {
+    const currentPriority = issue.fields.priority?.name || 'Medium';
+    const changelog = issue.changelog?.histories || [];
+    
+    // Ищем последнее изменение приоритета
+    let priorityChangeTime = null;
+    
+    for (let i = changelog.length - 1; i >= 0; i--) {
+      const history = changelog[i];
+      const priorityChange = history.items.find(item => 
+        item.field === 'priority' && item.toString === currentPriority
+      );
+      
+      if (priorityChange) {
+        priorityChangeTime = new Date(history.created);
+        break;
+      }
+    }
+    
+    // Если не найдено изменение, используем дату создания
+    if (!priorityChangeTime) {
+      priorityChangeTime = new Date(issue.fields.created);
+    }
+    
+    const now = new Date();
+    const timeInPriority = now - priorityChangeTime;
+    
+    return {
+      priority: currentPriority,
+      enteredAt: priorityChangeTime,
+      timeInPriorityMs: timeInPriority,
+      timeInPriorityHours: timeInPriority / (1000 * 60 * 60),
+      timeInPriorityDays: timeInPriority / (1000 * 60 * 60 * 24)
+    };
+  }
+
+  /**
    * Проверяет превышает ли время пребывания пороговое значение
    * @param {number} timeInMs - Время в миллисекундах
    * @param {number} maxTime - Максимальное время
@@ -148,6 +189,82 @@ class TimeCalculator {
   }
 
   /**
+   * Проверяет задачу по правилу цепочки приоритетов
+   * @param {object} issue - Объект задачи
+   * @param {object} rule - Правило цепочки
+   * @param {object} columnToStatuses - Mapping колонок к статусам
+   * @returns {object|null} - Результат проверки
+   */
+  static checkChainRule(issue, rule, columnToStatuses) {
+    const issueKey = issue.key;
+    const currentStatus = issue.fields.status.name;
+    const currentPriority = issue.fields.priority?.name || 'Medium';
+    
+    console.log(`[DEBUG] ${issueKey}: Проверка по правилу цепочки приоритетов`);
+    
+    // Проверка по статусу (как в обычных правилах)
+    let statusMatch = false;
+    if (rule.sourceStatus) {
+      statusMatch = rule.sourceStatus.toLowerCase() === currentStatus.toLowerCase();
+      console.log(`[DEBUG] ${issueKey}: проверка sourceStatus: "${rule.sourceStatus}" === "${currentStatus}" ? ${statusMatch}`);
+    } else if (columnToStatuses && columnToStatuses[rule.columnName]) {
+      const statusesInColumn = columnToStatuses[rule.columnName];
+      statusMatch = statusesInColumn.some(s => s.name.toLowerCase() === currentStatus.toLowerCase());
+      console.log(`[DEBUG] ${issueKey}: проверка принадлежности к колонке "${rule.columnName}": ${statusMatch}`);
+    }
+    
+    if (!statusMatch) {
+      console.log(`[DEBUG] ${issueKey}: статус не подходит для цепочки`);
+      return null;
+    }
+    
+    // Получаем время в текущем приоритете
+    const priorityInfo = this.getTimeInCurrentPriority(issue);
+    console.log(`[DEBUG] ${issueKey}: приоритет="${currentPriority}", время в приоритете=${priorityInfo.timeInPriorityHours.toFixed(2)}ч`);
+    
+    // Ищем подходящий шаг в цепочке
+    const matchingStep = rule.steps.find(step => 
+      step.sourcePriority.toLowerCase() === currentPriority.toLowerCase()
+    );
+    
+    if (!matchingStep) {
+      console.log(`[DEBUG] ${issueKey}: приоритет "${currentPriority}" не входит в цепочку`);
+      return null; // Текущий приоритет не входит в цепочку
+    }
+    
+    console.log(`[DEBUG] ${issueKey}: найден шаг цепочки: ${matchingStep.sourcePriority} → ${matchingStep.targetPriority} (${matchingStep.maxTime} ${matchingStep.timeUnit})`);
+    
+    // Проверяем превышение порога
+    const exceeds = this.exceedsThreshold(
+      priorityInfo.timeInPriorityMs,
+      matchingStep.maxTime,
+      matchingStep.timeUnit
+    );
+    
+    console.log(`[DEBUG] ${issueKey}: превышен порог? ${exceeds}`);
+    
+    if (!exceeds) {
+      return null;
+    }
+    
+    console.log(`[DEBUG] ${issueKey}: ✅ ТРЕБУЕТСЯ ДЕЙСТВИЕ ПО ЦЕПОЧКЕ!`);
+    
+    return {
+      issue: issue,
+      timeInfo: {
+        status: currentStatus,
+        priority: currentPriority,
+        enteredAt: priorityInfo.enteredAt,
+        timeInPriorityMs: priorityInfo.timeInPriorityMs
+      },
+      rule: rule,
+      chainStep: matchingStep,
+      exceeded: true,
+      formattedTime: this.formatTime(priorityInfo.timeInPriorityMs)
+    };
+  }
+
+  /**
    * Проверяет задачу по правилам мониторинга
    * @param {object} issue - Объект задачи
    * @param {Array} rules - Массив правил мониторинга
@@ -157,6 +274,24 @@ class TimeCalculator {
   static checkIssueAgainstRules(issue, rules, columnToStatuses = null) {
     const issueKey = issue.key;
     console.log(`[DEBUG] Проверка задачи ${issueKey}`);
+    
+    // Проходим по всем правилам
+    for (let i = 0; i < rules.length; i++) {
+      const rule = rules[i];
+      
+      // Если это правило цепочки - используем специальную логику
+      if (rule.ruleType === 'priority-chain') {
+        console.log(`[DEBUG] ${issueKey}: обработка правила ${i + 1} (цепочка приоритетов)`);
+        const result = this.checkChainRule(issue, rule, columnToStatuses);
+        if (result) {
+          return result;
+        }
+        continue;
+      }
+      
+      // Существующая логика для обычных правил
+      console.log(`[DEBUG] ${issueKey}: обработка правила ${i + 1} (стандартное)`);
+    }
     
     const timeInfo = this.getTimeInCurrentStatus(issue);
     const currentStatus = timeInfo.status;
@@ -169,6 +304,11 @@ class TimeCalculator {
     
     for (let i = 0; i < rules.length; i++) {
       const rule = rules[i];
+      
+      // Пропускаем правила цепочки (они уже обработаны)
+      if (rule.ruleType === 'priority-chain') {
+        continue;
+      }
       console.log(`[DEBUG] ${issueKey}: проверка правила ${i + 1}:`, {
         columnName: rule.columnName,
         sourceStatus: rule.sourceStatus || '(любой в колонке)',

@@ -148,6 +148,7 @@ function addRuleToUI(rule = null) {
   ruleElement.className = 'rule-item';
   ruleElement.dataset.ruleId = ruleId;
   
+  const ruleType = rule?.ruleType || 'standard';
   const columnName = rule?.columnName || '';
   const sourceStatus = rule?.sourceStatus || '';
   const sourcePriority = rule?.sourcePriority || ''; // Начальный приоритет для фильтрации
@@ -156,6 +157,7 @@ function addRuleToUI(rule = null) {
   const actionType = rule?.actionType || 'priority'; // 'priority', 'status', 'both'
   const targetStatus = rule?.targetStatus || '';
   const targetPriority = rule?.targetPriority || 'High';
+  const steps = rule?.steps || [];
   
   // Получаем статусы для выбранной колонки
   const columnStatuses = columnName && boardStatuses[columnName] ? boardStatuses[columnName] : [];
@@ -169,6 +171,15 @@ function addRuleToUI(rule = null) {
     </div>
     
     <div class="rule-fields">
+      <div class="form-group">
+        <label>Тип правила:</label>
+        <select class="rule-type">
+          <option value="standard" ${ruleType === 'standard' ? 'selected' : ''}>Стандартное</option>
+          <option value="priority-chain" ${ruleType === 'priority-chain' ? 'selected' : ''}>Цепочка приоритетов</option>
+        </select>
+        <small>Цепочка позволяет последовательно повышать приоритет</small>
+      </div>
+      
       <div class="form-group">
         <label>Колонка:</label>
         <select class="rule-column">
@@ -277,6 +288,14 @@ function addRuleToUI(rule = null) {
           `).join('')}
         </select>
       </div>
+      
+      <div class="chain-steps-container" style="display: ${ruleType === 'priority-chain' ? 'block' : 'none'}">
+        <label>Шаги цепочки:</label>
+        <div class="chain-steps-list">
+          <!-- Шаги добавляются динамически -->
+        </div>
+        <button type="button" class="btn-add-step btn btn-secondary">+ Добавить шаг</button>
+      </div>
     </div>
   `;
   
@@ -285,6 +304,29 @@ function addRuleToUI(rule = null) {
   // Добавляем обработчик удаления
   const removeBtn = ruleElement.querySelector('.btn-remove');
   removeBtn.addEventListener('click', () => removeRule(ruleId));
+  
+  // Добавляем обработчик изменения типа правила
+  const ruleTypeSelect = ruleElement.querySelector('.rule-type');
+  const chainStepsContainer = ruleElement.querySelector('.chain-steps-container');
+  const standardFields = [
+    ruleElement.querySelector('.rule-source-priority').closest('.form-group'),
+    ruleElement.querySelector('.rule-time').closest('.form-row'),
+    ruleElement.querySelector('.rule-action-type').closest('.form-group'),
+    ruleElement.querySelector('.rule-priority-group'),
+    ruleElement.querySelector('.rule-status-group')
+  ];
+  
+  ruleTypeSelect.addEventListener('change', (e) => {
+    const isChain = e.target.value === 'priority-chain';
+    
+    // Показать/скрыть соответствующие поля
+    chainStepsContainer.style.display = isChain ? 'block' : 'none';
+    standardFields.forEach(field => {
+      if (field) {
+        field.style.display = isChain ? 'none' : 'block';
+      }
+    });
+  });
   
   // Добавляем обработчик изменения типа действия
   const actionTypeSelect = ruleElement.querySelector('.rule-action-type');
@@ -296,6 +338,10 @@ function addRuleToUI(rule = null) {
     priorityGroup.style.display = (value === 'priority' || value === 'both') ? 'block' : 'none';
     statusGroup.style.display = (value === 'status' || value === 'both') ? 'block' : 'none';
   });
+  
+  // Обработчик добавления шага цепочки
+  const addStepBtn = ruleElement.querySelector('.btn-add-step');
+  addStepBtn.addEventListener('click', () => addChainStep(ruleElement));
   
   // Добавляем обработчик изменения колонки - загружаем статусы
   const columnSelect = ruleElement.querySelector('.rule-column');
@@ -318,6 +364,85 @@ function addRuleToUI(rule = null) {
     console.log(`Правило имеет колонку "${columnName}", но статусы не загружены. Загружаем...`);
     loadColumnStatuses(columnName, ruleElement);
   }
+  
+  // Если это правило цепочки и есть шаги - добавляем их
+  if (ruleType === 'priority-chain' && steps.length > 0) {
+    steps.forEach(step => addChainStep(ruleElement, step));
+  }
+}
+
+/**
+ * Добавляет шаг в цепочку приоритетов
+ */
+function addChainStep(ruleElement, step = null) {
+  const stepsList = ruleElement.querySelector('.chain-steps-list');
+  const stepIndex = stepsList.children.length;
+  
+  const sourcePriority = step?.sourcePriority || '';
+  const targetPriority = step?.targetPriority || '';
+  const maxTime = step?.maxTime || '';
+  const timeUnit = step?.timeUnit || 'days';
+  
+  const stepElement = document.createElement('div');
+  stepElement.className = 'chain-step';
+  stepElement.innerHTML = `
+    <div class="step-header">Шаг ${stepIndex + 1}</div>
+    <div class="step-fields">
+      <select class="step-source-priority">
+        <option value="">Исходный приоритет</option>
+        ${PRIORITIES.map(priority => `
+          <option value="${priority.name}" ${priority.name === sourcePriority ? 'selected' : ''}>
+            ${priority.name}
+          </option>
+        `).join('')}
+      </select>
+      <span class="step-arrow">→</span>
+      <select class="step-target-priority">
+        <option value="">Целевой приоритет</option>
+        ${PRIORITIES.map(priority => `
+          <option value="${priority.name}" ${priority.name === targetPriority ? 'selected' : ''}>
+            ${priority.name}
+          </option>
+        `).join('')}
+      </select>
+      <input 
+        type="number" 
+        class="step-time" 
+        placeholder="7"
+        min="1"
+        value="${maxTime}"
+      >
+      <select class="step-unit">
+        ${TIME_UNITS.map(unit => `
+          <option value="${unit.value}" ${timeUnit === unit.value ? 'selected' : ''}>
+            ${unit.label}
+          </option>
+        `).join('')}
+      </select>
+      <button type="button" class="btn-remove-step" title="Удалить шаг">×</button>
+    </div>
+  `;
+  
+  // Обработчик удаления шага
+  const removeStepBtn = stepElement.querySelector('.btn-remove-step');
+  removeStepBtn.addEventListener('click', () => {
+    stepElement.remove();
+    updateStepNumbers(ruleElement);
+  });
+  
+  stepsList.appendChild(stepElement);
+  updateStepNumbers(ruleElement);
+}
+
+/**
+ * Обновляет номера шагов в цепочке
+ */
+function updateStepNumbers(ruleElement) {
+  const steps = ruleElement.querySelectorAll('.chain-step');
+  steps.forEach((step, index) => {
+    const header = step.querySelector('.step-header');
+    header.textContent = `Шаг ${index + 1}`;
+  });
 }
 
 /**
@@ -409,53 +534,102 @@ function collectRules() {
   const ruleElements = document.querySelectorAll('.rule-item');
   
   ruleElements.forEach(ruleElement => {
+    const ruleType = ruleElement.querySelector('.rule-type').value;
     const columnName = ruleElement.querySelector('.rule-column').value.trim();
     const sourceStatus = ruleElement.querySelector('.rule-source-status').value.trim();
-    // Для кастомных select читаем из data-value
-    const sourcePriority = ruleElement.querySelector('.rule-source-priority').dataset.value || '';
-    const maxTime = parseInt(ruleElement.querySelector('.rule-time').value);
-    const timeUnit = ruleElement.querySelector('.rule-unit').value;
-    const actionType = ruleElement.querySelector('.rule-action-type').value;
-    // Для кастомных select читаем из data-value
-    const targetPriority = ruleElement.querySelector('.rule-priority').dataset.value;
-    const targetStatus = ruleElement.querySelector('.rule-target-status').value.trim();
     
-    // Валидация
-    if (!columnName || !maxTime || maxTime <= 0) {
-      return; // Пропускаем невалидное правило
+    // Валидация колонки (обязательна для всех типов)
+    if (!columnName) {
+      return; // Пропускаем правило без колонки
     }
     
-    if (actionType === 'status' || actionType === 'both') {
-      if (!targetStatus) {
-        return; // Если действие "переместить в статус", целевой статус обязателен
+    if (ruleType === 'priority-chain') {
+      // Собираем данные цепочки
+      const steps = [];
+      const stepElements = ruleElement.querySelectorAll('.chain-step');
+      
+      stepElements.forEach(stepEl => {
+        const sourcePriority = stepEl.querySelector('.step-source-priority').value;
+        const targetPriority = stepEl.querySelector('.step-target-priority').value;
+        const maxTime = parseInt(stepEl.querySelector('.step-time').value);
+        const timeUnit = stepEl.querySelector('.step-unit').value;
+        
+        // Валидация шага
+        if (sourcePriority && targetPriority && maxTime && maxTime > 0) {
+          steps.push({
+            sourcePriority,
+            targetPriority,
+            maxTime,
+            timeUnit
+          });
+        }
+      });
+      
+      // Валидация: должен быть хотя бы один валидный шаг
+      if (steps.length === 0) {
+        return;
       }
+      
+      const rule = {
+        ruleType: 'priority-chain',
+        columnName,
+        steps
+      };
+      
+      // Добавляем опциональный sourceStatus
+      if (sourceStatus) {
+        rule.sourceStatus = sourceStatus;
+      }
+      
+      rules.push(rule);
+    } else {
+      // Стандартное правило
+      // Для кастомных select читаем из data-value
+      const sourcePriority = ruleElement.querySelector('.rule-source-priority').dataset.value || '';
+      const maxTime = parseInt(ruleElement.querySelector('.rule-time').value);
+      const timeUnit = ruleElement.querySelector('.rule-unit').value;
+      const actionType = ruleElement.querySelector('.rule-action-type').value;
+      // Для кастомных select читаем из data-value
+      const targetPriority = ruleElement.querySelector('.rule-priority').dataset.value;
+      const targetStatus = ruleElement.querySelector('.rule-target-status').value.trim();
+      
+      // Валидация
+      if (!maxTime || maxTime <= 0) {
+        return; // Пропускаем невалидное правило
+      }
+      
+      if (actionType === 'status' || actionType === 'both') {
+        if (!targetStatus) {
+          return; // Если действие "переместить в статус", целевой статус обязателен
+        }
+      }
+      
+      const rule = {
+        columnName,
+        maxTime,
+        timeUnit,
+        actionType
+      };
+      
+      // Добавляем опциональные поля
+      if (sourceStatus) {
+        rule.sourceStatus = sourceStatus;
+      }
+      
+      if (sourcePriority) {
+        rule.sourcePriority = sourcePriority;
+      }
+      
+      if (actionType === 'priority' || actionType === 'both') {
+        rule.targetPriority = targetPriority;
+      }
+      
+      if (actionType === 'status' || actionType === 'both') {
+        rule.targetStatus = targetStatus;
+      }
+      
+      rules.push(rule);
     }
-    
-    const rule = {
-      columnName,
-      maxTime,
-      timeUnit,
-      actionType
-    };
-    
-    // Добавляем опциональные поля
-    if (sourceStatus) {
-      rule.sourceStatus = sourceStatus;
-    }
-    
-    if (sourcePriority) {
-      rule.sourcePriority = sourcePriority;
-    }
-    
-    if (actionType === 'priority' || actionType === 'both') {
-      rule.targetPriority = targetPriority;
-    }
-    
-    if (actionType === 'status' || actionType === 'both') {
-      rule.targetStatus = targetStatus;
-    }
-    
-    rules.push(rule);
   });
   
   return rules;

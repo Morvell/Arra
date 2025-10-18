@@ -530,5 +530,121 @@ footer {
   .actions .btn {
     width: 100%;
   }
+  
+  .step-fields {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  
+  .step-source-priority,
+  .step-target-priority,
+  .step-unit {
+    width: 100%;
+  }
+}
+
+/* Chain Steps */
+.chain-steps-container {
+  margin-top: 15px;
+  padding: 15px;
+  background: #f9f9f9;
+  border-radius: 6px;
+  border: 1px solid #e0e0e0;
+}
+
+.chain-steps-container > label {
+  display: block;
+  font-weight: 600;
+  margin-bottom: 12px;
+  color: #333;
+}
+
+.chain-steps-list {
+  margin-bottom: 10px;
+}
+
+.chain-step {
+  padding: 12px;
+  background: white;
+  border: 1px solid #e0e0e0;
+  border-radius: 4px;
+  margin-bottom: 10px;
+  transition: border-color 0.2s;
+}
+
+.chain-step:hover {
+  border-color: #667eea;
+}
+
+.step-header {
+  font-weight: 600;
+  margin-bottom: 8px;
+  color: #667eea;
+  font-size: 14px;
+}
+
+.step-fields {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.step-fields select,
+.step-fields input {
+  padding: 6px 10px;
+  border: 1px solid #ddd;
+  border-radius: 4px;
+  font-size: 13px;
+}
+
+.step-source-priority {
+  min-width: 120px;
+}
+
+.step-target-priority {
+  min-width: 120px;
+}
+
+.step-time {
+  width: 80px;
+}
+
+.step-unit {
+  min-width: 100px;
+}
+
+.step-arrow {
+  font-size: 18px;
+  color: #667eea;
+  font-weight: bold;
+}
+
+.btn-add-step {
+  width: 100%;
+  margin-top: 10px;
+  padding: 8px;
+  font-size: 13px;
+}
+
+.btn-remove-step {
+  background: #ff5252;
+  color: white;
+  border: none;
+  padding: 6px 10px;
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 16px;
+  line-height: 1;
+  transition: background 0.2s;
+  font-weight: bold;
+}
+
+.btn-remove-step:hover {
+  background: #ff1744;
+}
+
+.btn-remove-step:active {
+  transform: scale(0.95);
 }
 
