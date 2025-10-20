@@ -1117,17 +1117,33 @@ async function checkAllCountRules(boardId, jiraApi, countRules, columnToStatuses
       const statusNamesArray = Array.from(relevantStatuses);
       console.log(`[COUNT] Загрузка задач для статусов: [${statusNamesArray.join(', ')}]`);
       
-      // Загружаем задачи с доски с фильтром по статусам
-      const issues = await jiraApi.getBoardIssues(boardId, false, statusNamesArray);
-      console.log(`[COUNT] Загружено задач: ${issues.length}`);
+      // Ищем swimlane query для оптимизации запроса
+      let swimlaneQuery = null;
+      if (swimlanesConfig && rule.swimlaneName) {
+        const swimlane = swimlanesConfig.find(s => 
+          s.name.toLowerCase() === rule.swimlaneName.toLowerCase()
+        );
+        
+        if (swimlane && swimlane.query) {
+          swimlaneQuery = swimlane.query;
+          console.log(`[COUNT] Найден query для swimlane "${rule.swimlaneName}": ${swimlaneQuery}`);
+        }
+      }
+      
+      // Загружаем задачи с доски с фильтром по статусам и swimlane query
+      const issues = await jiraApi.getBoardIssues(boardId, false, statusNamesArray, swimlaneQuery);
+      console.log(`[COUNT] Загружено задач: ${issues.length}${swimlaneQuery ? ' ⚡ (с оптимизацией через JQL)' : ''}`);
       
       // Подсчитываем задачи в указанном swimlane и колонках
+      // Если swimlane query был использован, задачи уже отфильтрованы по swimlane
+      const alreadyFilteredBySwimlane = swimlaneQuery !== null && swimlaneQuery !== '';
       const count = SwimlaneMonitor.countIssuesInSwimlaneColumns(
         issues,
         rule.swimlaneName,
         rule.columnNames,
         columnToStatuses,
-        swimlanesConfig
+        swimlanesConfig,
+        alreadyFilteredBySwimlane
       );
       
       console.log(`[COUNT] Подсчет завершен: ${count} задач (порог: ${rule.threshold})`);

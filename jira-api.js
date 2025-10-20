@@ -118,13 +118,18 @@ class JiraAPI {
    * @param {string} boardId - ID доски
    * @param {boolean} expandChangelog - Загружать ли changelog (по умолчанию true)
    * @param {Array<string>} statusNames - Фильтр по названиям статусов (опционально)
+   * @param {string} swimlaneQuery - JQL query для фильтрации по swimlane (опционально)
    * @returns {Promise<Array>} - Массив задач
    */
-  async getBoardIssues(boardId, expandChangelog = true, statusNames = null) {
+  async getBoardIssues(boardId, expandChangelog = true, statusNames = null, swimlaneQuery = null) {
     console.log(`Загрузка задач с доски ${boardId}, expandChangelog: ${expandChangelog}`);
     
     if (statusNames && statusNames.length > 0) {
       console.log(`С фильтром по статусам: [${statusNames.join(', ')}]`);
+    }
+    
+    if (swimlaneQuery) {
+      console.log(`С фильтром по swimlane query: ${swimlaneQuery}`);
     }
     
     const allIssues = [];
@@ -135,12 +140,27 @@ class JiraAPI {
     do {
       const expandParam = expandChangelog ? '&expand=changelog' : '';
       
-      // Добавляем JQL фильтр по статусам если указаны
-      let jqlParam = '';
+      // Формируем JQL фильтр
+      const jqlConditions = [];
+      
+      // Добавляем фильтр по статусам если указаны
       if (statusNames && statusNames.length > 0) {
         // Экранируем кавычки в названиях статусов и формируем JQL
         const statusJql = statusNames.map(s => `"${s.replace(/"/g, '\\"')}"`).join(',');
-        jqlParam = `&jql=status IN (${statusJql})`;
+        jqlConditions.push(`status IN (${statusJql})`);
+      }
+      
+      // Добавляем фильтр по swimlane query если указан
+      if (swimlaneQuery && swimlaneQuery.trim()) {
+        // Очищаем query от лишних пробелов в конце
+        const cleanQuery = swimlaneQuery.trim();
+        jqlConditions.push(`(${cleanQuery})`);
+      }
+      
+      const jqlParam = jqlConditions.length > 0 ? `&jql=${jqlConditions.join(' AND ')}` : '';
+      
+      if (startAt === 0 && jqlParam) {
+        console.log(`Полный JQL: ${jqlConditions.join(' AND ')}`);
       }
       
       console.log(`Загрузка задач: ${startAt}-${startAt + maxResults}`);

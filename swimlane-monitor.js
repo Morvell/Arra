@@ -8,11 +8,16 @@ class SwimlaneMonitor {
    * @param {Array<string>} columnNames - Массив названий колонок
    * @param {object} columnToStatuses - Mapping колонок к статусам
    * @param {Array} swimlanesConfig - Конфигурация swimlanes (опционально)
+   * @param {boolean} alreadyFilteredBySwimlane - Задачи уже отфильтрованы по swimlane через JQL (опционально)
    * @returns {number} - Количество задач
    */
-  static countIssuesInSwimlaneColumns(issues, swimlaneName, columnNames, columnToStatuses, swimlanesConfig = null) {
+  static countIssuesInSwimlaneColumns(issues, swimlaneName, columnNames, columnToStatuses, swimlanesConfig = null, alreadyFilteredBySwimlane = false) {
     console.log(`[SWIMLANE] Подсчет задач: swimlane="${swimlaneName}", колонки=[${columnNames.join(', ')}]`);
     console.log(`[SWIMLANE] Всего задач для проверки: ${issues.length}`);
+    
+    if (alreadyFilteredBySwimlane) {
+      console.log(`[SWIMLANE] ⚡ Оптимизация: задачи уже отфильтрованы по swimlane через JQL, пропускаем фильтрацию в памяти`);
+    }
     
     // Собираем все статусы из указанных колонок
     const relevantStatuses = new Set();
@@ -38,8 +43,8 @@ class SwimlaneMonitor {
     
     console.log(`[SWIMLANE] После фильтрации по статусам: ${filteredIssues.length} задач`);
     
-    // Фильтр по swimlane
-    if (swimlaneName) {
+    // Фильтр по swimlane (пропускаем если уже отфильтровано через JQL)
+    if (swimlaneName && !alreadyFilteredBySwimlane) {
       console.log(`[SWIMLANE] Начинаем фильтрацию по swimlane "${swimlaneName}"...`);
       
       // Находим конфигурацию для данного swimlane
@@ -74,6 +79,8 @@ class SwimlaneMonitor {
           console.log(`[SWIMLANE] - ${issue.key}: Epic="${epicName}", Parent="${parentSummary}", Labels=[${labels}]`);
         });
       }
+    } else if (swimlaneName && alreadyFilteredBySwimlane) {
+      console.log(`[SWIMLANE] ⚡ Фильтрация по swimlane "${swimlaneName}" пропущена (уже отфильтровано через JQL)`);
     }
     
     console.log(`[SWIMLANE] Итоговый результат: ${filteredIssues.length} задач`);
@@ -431,17 +438,32 @@ class SwimlaneMonitor {
         const statusNamesArray = Array.from(relevantStatuses);
         console.log(`[SWIMLANE] Загрузка задач для статусов: [${statusNamesArray.join(', ')}]`);
         
-        // Загружаем задачи с доски с фильтром по статусам
-        const issues = await jiraApi.getBoardIssues(boardId, false, statusNamesArray);
-        console.log(`[SWIMLANE] Загружено задач: ${issues.length}`);
+        // Ищем swimlane query для оптимизации запроса
+        let swimlaneQuery = null;
+        if (swimlanesConfig && rule.swimlaneName) {
+          const swimlane = swimlanesConfig.find(s => 
+            s.name.toLowerCase() === rule.swimlaneName.toLowerCase()
+          );
+          
+          if (swimlane && swimlane.query) {
+            swimlaneQuery = swimlane.query;
+            console.log(`[SWIMLANE] Найден query для swimlane "${rule.swimlaneName}": ${swimlaneQuery}`);
+          }
+        }
+        
+        // Загружаем задачи с доски с фильтром по статусам и swimlane query
+        const issues = await jiraApi.getBoardIssues(boardId, false, statusNamesArray, swimlaneQuery);
+        console.log(`[SWIMLANE] Загружено задач: ${issues.length}${swimlaneQuery ? ' ⚡ (с оптимизацией через JQL)' : ''}`);
         
         // Подсчитываем задачи в указанном swimlane и колонках
+        const alreadyFilteredBySwimlane = swimlaneQuery !== null && swimlaneQuery !== '';
         const count = this.countIssuesInSwimlaneColumns(
           issues,
           rule.swimlaneName,
           rule.columnNames,
           columnToStatuses,
-          swimlanesConfig
+          swimlanesConfig,
+          alreadyFilteredBySwimlane
         );
         
         console.log(`[SWIMLANE] Подсчет завершен: ${count} задач (порог: ${rule.threshold})`);
