@@ -65,7 +65,7 @@ document.addEventListener('DOMContentLoaded', async function() {
  * Загружает сохраненные настройки
  */
 async function loadSettings() {
-  const result = await chrome.storage.sync.get(['settings', 'boardColumns', 'boardStatuses', 'priorities']);
+  const result = await chrome.storage.sync.get(['settings', 'boardColumns', 'boardStatuses', 'priorities', 'boardColumnsMap', 'boardSwimlanesMap']);
   
   if (result.settings) {
     // Загружаем основные настройки
@@ -105,14 +105,34 @@ async function loadSettings() {
     // Показываем/скрываем поле интервала в зависимости от режима
     toggleCheckIntervalVisibility(checkMode);
     
-    // Загружаем сохраненные колонки для основной доски, если есть
+    // Загружаем сохраненные карты колонок и swimlanes
+    if (result.boardColumnsMap) {
+      boardColumnsMap = result.boardColumnsMap;
+      console.log('Загружены сохраненные карты колонок для досок:', Object.keys(boardColumnsMap).length);
+    }
+    
+    if (result.boardSwimlanesMap) {
+      boardSwimlanesMap = result.boardSwimlanesMap;
+      console.log('Загружены сохраненные карты swimlanes для досок:', Object.keys(boardSwimlanesMap).length);
+    }
+    
+    // Загружаем сохраненные колонки для основной доски, если есть (обратная совместимость)
     if (result.boardColumns && result.boardColumns.length > 0) {
       const defaultBoard = boards.find(b => b.isDefault) || boards[0];
       if (defaultBoard) {
-        boardColumnsMap[defaultBoard.id] = result.boardColumns;
+        if (!boardColumnsMap[defaultBoard.id]) {
+          boardColumnsMap[defaultBoard.id] = result.boardColumns;
+        }
         boardColumns = result.boardColumns; // Для обратной совместимости
         console.log('Загружены сохраненные колонки для основной доски:', boardColumns.length);
       }
+    }
+    
+    // Синхронизируем boardColumns с основной доской
+    const defaultBoard = boards.find(b => b.isDefault) || boards[0];
+    if (defaultBoard && boardColumnsMap[defaultBoard.id]) {
+      boardColumns = boardColumnsMap[defaultBoard.id];
+      console.log('Синхронизированы колонки основной доски:', boardColumns.length);
     }
     
     // Загружаем сохраненные статусы, если есть
@@ -141,6 +161,53 @@ async function loadSettings() {
   if (document.querySelectorAll('.rule-item').length === 0) {
     addRuleToUI();
   }
+  
+  // Автоматически загружаем данные для досок, у которых есть ID, но нет колонок/swimlanes
+  await autoLoadMissingBoardData();
+}
+
+/**
+ * Автоматически загружает отсутствующие данные для всех досок
+ */
+async function autoLoadMissingBoardData() {
+  const jiraUrl = document.getElementById('jiraUrl').value.trim();
+  
+  if (!jiraUrl) {
+    console.log('Автозагрузка пропущена: не указан URL Jira');
+    return;
+  }
+  
+  for (let i = 0; i < boards.length; i++) {
+    const board = boards[i];
+    if (!board.id) continue;
+    
+    const needColumns = !boardColumnsMap[board.id] || boardColumnsMap[board.id].length === 0;
+    const needSwimlanes = !boardSwimlanesMap[board.id] || boardSwimlanesMap[board.id].length === 0;
+    
+    if (needColumns || needSwimlanes) {
+      const statusElement = document.getElementById(`board-status-${i}`);
+      if (statusElement) {
+        try {
+          console.log(`Автозагрузка данных для доски ${board.id} (${board.name})`);
+          showStatusInline(statusElement, 'info', '⏳ Загрузка данных...');
+          
+          await autoLoadBoardData(board.id, statusElement);
+          
+          const loadedColumns = boardColumnsMap[board.id]?.length || 0;
+          const loadedSwimlanes = boardSwimlanesMap[board.id]?.length || 0;
+          
+          showStatusInline(statusElement, 'success', 
+            `✅ Загружено: ${loadedColumns} колонок${loadedSwimlanes > 0 ? `, ${loadedSwimlanes} swimlanes` : ' (swimlanes не настроены)'}`
+          );
+        } catch (error) {
+          console.error(`Ошибка автозагрузки для доски ${board.id}:`, error);
+          if (statusElement) {
+            showStatusInline(statusElement, 'warning', '⚠️ Не удалось загрузить данные');
+          }
+        }
+      }
+    }
+  }
 }
 
 /**
@@ -152,7 +219,6 @@ function initializeEventListeners() {
   document.getElementById('addCountRule').addEventListener('click', () => addCountRuleToUI());
   document.getElementById('saveSettings').addEventListener('click', saveSettings);
   document.getElementById('resetSettings').addEventListener('click', resetSettings);
-  document.getElementById('testConnection').addEventListener('click', testConnection);
   document.getElementById('loadPrioritiesBtn').addEventListener('click', loadJiraPriorities);
   
   // Обработчик изменения режима проверки
@@ -825,41 +891,6 @@ async function resetSettings() {
 }
 
 /**
- * Тестирует подключение к Jira
- */
-async function testConnection() {
-  const jiraUrl = document.getElementById('jiraUrl').value.trim();
-  const boardId = document.getElementById('boardId').value.trim();
-  
-  if (!jiraUrl) {
-    showStatus('connectionStatus', 'error', 'Укажите URL Jira');
-    return;
-  }
-  
-  showStatus('connectionStatus', 'info', '⏳ Проверка подключения...');
-  
-  try {
-    // Отправляем сообщение в background для тестирования
-    const response = await chrome.runtime.sendMessage({
-      action: 'testConnection',
-      jiraUrl,
-      boardId
-    });
-    
-    if (response.success) {
-      const message = boardId 
-        ? `✅ Подключение успешно! Доска: ${response.boardName || boardId}`
-        : `✅ Подключение успешно! Пользователь: ${response.userName || 'Неизвестно'}`;
-      showStatus('connectionStatus', 'success', message);
-    } else {
-      showStatus('connectionStatus', 'error', `❌ Ошибка: ${response.error}`);
-    }
-  } catch (error) {
-    showStatus('connectionStatus', 'error', `❌ Ошибка: ${error.message}`);
-  }
-}
-
-/**
  * Загружает колонки с доски
  */
 async function loadBoardColumns() {
@@ -1246,15 +1277,8 @@ function updateBoardsUI() {
             Основная доска (для правил приоритетов)
           </label>
         </div>
-        <div class="board-actions">
-          <button class="btn-load-columns btn-secondary">
-            🔄 Загрузить колонки
-          </button>
-          <button class="btn-load-swimlanes btn-secondary">
-            🏊 Загрузить swimlanes
-          </button>
-        </div>
         <div class="board-status" id="board-status-${index}"></div>
+        <small style="color: #666; margin-top: 8px; display: block;">💡 Колонки и swimlanes загружаются автоматически при вводе ID доски</small>
       </div>
     `;
     
@@ -1266,32 +1290,6 @@ function updateBoardsUI() {
       removeBtn.addEventListener('click', () => removeBoardByIndex(index));
     }
     
-    const loadColumnsBtn = boardElement.querySelector('.btn-load-columns');
-    loadColumnsBtn.addEventListener('click', () => {
-      // Читаем актуальное значение ID из input поля
-      const actualBoardId = boardElement.querySelector('.board-id-input').value.trim();
-      const statusElement = document.getElementById(`board-status-${index}`);
-      
-      if (actualBoardId) {
-        loadBoardColumnsForBoard(actualBoardId, statusElement);
-      } else {
-        showStatusInline(statusElement, 'error', '❌ Сначала укажите ID доски');
-      }
-    });
-    
-    const loadSwimlanesBtn = boardElement.querySelector('.btn-load-swimlanes');
-    loadSwimlanesBtn.addEventListener('click', () => {
-      // Читаем актуальное значение ID из input поля
-      const actualBoardId = boardElement.querySelector('.board-id-input').value.trim();
-      const statusElement = document.getElementById(`board-status-${index}`);
-      
-      if (actualBoardId) {
-        loadBoardSwimlanes(actualBoardId, statusElement);
-      } else {
-        showStatusInline(statusElement, 'error', '❌ Сначала укажите ID доски');
-      }
-    });
-    
     const defaultCheckbox = boardElement.querySelector('.board-default-checkbox');
     defaultCheckbox.addEventListener('change', (e) => {
       if (e.target.checked) {
@@ -1299,6 +1297,45 @@ function updateBoardsUI() {
         boards.forEach(b => b.isDefault = false);
         board.isDefault = true;
         updateBoardsUI();
+      }
+    });
+    
+    // Автоматическая загрузка колонок и swimlanes при изменении ID доски
+    const boardIdInput = boardElement.querySelector('.board-id-input');
+    boardIdInput.addEventListener('blur', async (e) => {
+      const boardId = e.target.value.trim();
+      const statusElement = document.getElementById(`board-status-${index}`);
+      
+      if (boardId && boardId !== board.id) {
+        // ID изменился и не пустой - автоматически загружаем данные
+        const jiraUrl = document.getElementById('jiraUrl').value.trim();
+        
+        if (!jiraUrl) {
+          showStatusInline(statusElement, 'error', '❌ Сначала укажите URL Jira');
+          return;
+        }
+        
+        // Проверяем, есть ли уже загруженные данные для этой доски
+        const hasColumns = boardColumnsMap[boardId] && boardColumnsMap[boardId].length > 0;
+        const hasSwimlanes = boardSwimlanesMap[boardId] && boardSwimlanesMap[boardId].length > 0;
+        
+        if (!hasColumns || !hasSwimlanes) {
+          showStatusInline(statusElement, 'info', '⏳ Автозагрузка данных...');
+          
+          // Загружаем колонки и swimlanes параллельно
+          try {
+            await autoLoadBoardData(boardId, statusElement);
+            
+            const loadedColumns = boardColumnsMap[boardId]?.length || 0;
+            const loadedSwimlanes = boardSwimlanesMap[boardId]?.length || 0;
+            
+            showStatusInline(statusElement, 'success', 
+              `✅ Загружено: ${loadedColumns} колонок${loadedSwimlanes > 0 ? `, ${loadedSwimlanes} swimlanes` : ' (swimlanes не настроены)'}`
+            );
+          } catch (error) {
+            showStatusInline(statusElement, 'error', `❌ Ошибка загрузки: ${error.message}`);
+          }
+        }
       }
     });
   });
@@ -1366,6 +1403,106 @@ function removeBoardByIndex(index) {
     
     updateBoardsUI();
     updateAllCountRulesBoards();
+  }
+}
+
+/**
+ * Автоматически загружает колонки и swimlanes для доски
+ */
+async function autoLoadBoardData(boardId, statusElement) {
+  const jiraUrl = document.getElementById('jiraUrl').value.trim();
+  
+  if (!jiraUrl || !boardId) {
+    throw new Error('Укажите URL Jira и ID доски');
+  }
+  
+  // Проверяем, что нужно загрузить
+  const needColumns = !boardColumnsMap[boardId] || boardColumnsMap[boardId].length === 0;
+  const needSwimlanes = !boardSwimlanesMap[boardId] || boardSwimlanesMap[boardId].length === 0;
+  
+  const promises = [];
+  
+  // Загружаем колонки
+  if (needColumns) {
+    promises.push(
+      chrome.runtime.sendMessage({
+        action: 'loadBoardColumns',
+        jiraUrl,
+        boardId
+      }).then(response => {
+        if (response.success && response.columns) {
+          boardColumnsMap[boardId] = response.columns;
+          console.log(`Автозагрузка: колонки для доски ${boardId}:`, response.columns.length);
+          
+          // Синхронизируем актуальные данные досок из UI
+          syncBoardsFromUI();
+          
+          // Обновляем правила приоритетов если это основная доска
+          const board = boards.find(b => b.id === boardId);
+          if (board && board.isDefault) {
+            boardColumns = response.columns;
+            updateAllRuleColumnSelects();
+          }
+          
+          // Обновляем правила подсчета для этой доски
+          updateCountRulesColumnsForBoard(boardId);
+          updateAllCountRulesBoards();
+          
+          return { type: 'columns', count: response.columns.length };
+        }
+        return { type: 'columns', count: 0 };
+      })
+    );
+  }
+  
+  // Загружаем swimlanes
+  if (needSwimlanes) {
+    promises.push(
+      chrome.runtime.sendMessage({
+        action: 'loadBoardSwimlanes',
+        jiraUrl,
+        boardId
+      }).then(response => {
+        if (response.success) {
+          const swimlanes = response.swimlanes || [];
+          boardSwimlanesMap[boardId] = swimlanes;
+          console.log(`Автозагрузка: swimlanes для доски ${boardId}:`, swimlanes.length);
+          
+          // Синхронизируем актуальные данные досок из UI
+          syncBoardsFromUI();
+          
+          // Обновляем правила подсчета для этой доски
+          updateCountRulesSwimlanesForBoard(boardId);
+          updateAllCountRulesBoards();
+          
+          return { type: 'swimlanes', count: swimlanes.length };
+        }
+        return { type: 'swimlanes', count: 0 };
+      })
+    );
+  }
+  
+  // Ждем завершения всех загрузок
+  await Promise.all(promises);
+  
+  // Сохраняем загруженные данные в storage
+  try {
+    const dataToSave = {};
+    
+    // Если это основная доска - сохраняем колонки в старом формате для обратной совместимости
+    const board = boards.find(b => b.id === boardId);
+    if (board && board.isDefault && boardColumnsMap[boardId]) {
+      dataToSave.boardColumns = boardColumnsMap[boardId];
+    }
+    
+    // Сохраняем карты колонок и swimlanes
+    dataToSave.boardColumnsMap = boardColumnsMap;
+    dataToSave.boardSwimlanesMap = boardSwimlanesMap;
+    
+    await chrome.storage.sync.set(dataToSave);
+    console.log('Загруженные данные сохранены в storage');
+  } catch (error) {
+    console.error('Ошибка сохранения данных в storage:', error);
   }
 }
 
