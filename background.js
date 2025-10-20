@@ -1,7 +1,7 @@
 // Background Service Worker для Jira Kanban Monitor
 
 // Импорт необходимых скриптов
-importScripts('jira-api.js', 'time-calculator.js', 'notifications.js');
+importScripts('jira-api.js', 'time-calculator.js', 'notifications.js', 'swimlane-monitor.js');
 
 console.log('Jira Kanban Monitor background service worker запущен');
 
@@ -21,10 +21,17 @@ chrome.runtime.onInstalled.addListener(async function(details) {
     await chrome.storage.sync.set({
       settings: {
         jiraUrl: 'https://jira.tochka.com/',
-        boardId: '2358',
+        boards: [
+          {
+            id: '2358',
+            name: 'Основная доска',
+            isDefault: true
+          }
+        ],
         checkMode: 'auto',
         checkInterval: 15,
-        rules: []
+        rules: [],
+        countRules: []
       }
     });
     
@@ -32,7 +39,8 @@ chrome.runtime.onInstalled.addListener(async function(details) {
       monitoringData: {
         lastCheck: null,
         processedIssues: {},
-        recentActions: []
+        recentActions: [],
+        countCheckResults: []
       }
     });
     
@@ -41,9 +49,65 @@ chrome.runtime.onInstalled.addListener(async function(details) {
     
   } else if (details.reason === 'update') {
     console.log('Расширение обновлено');
+    
+    // Миграция настроек со старой структуры на новую
+    await migrateSettings();
+    
     await createMonitoringAlarm();
   }
 });
+
+/**
+ * Миграция настроек со старой структуры на новую
+ */
+async function migrateSettings() {
+  try {
+    const { settings } = await chrome.storage.sync.get(['settings']);
+    
+    if (!settings) {
+      console.log('Настройки не найдены, миграция не требуется');
+      return;
+    }
+    
+    let needsSave = false;
+    
+    // Миграция boardId -> boards
+    if (settings.boardId && !settings.boards) {
+      console.log('Миграция: конвертация boardId в boards[]');
+      settings.boards = [{
+        id: settings.boardId,
+        name: 'Основная доска',
+        isDefault: true
+      }];
+      delete settings.boardId;
+      needsSave = true;
+    }
+    
+    // Добавление countRules если отсутствует
+    if (!settings.countRules) {
+      console.log('Миграция: добавление countRules[]');
+      settings.countRules = [];
+      needsSave = true;
+    }
+    
+    // Инициализация monitoringData.countCheckResults
+    const { monitoringData } = await chrome.storage.local.get(['monitoringData']);
+    if (monitoringData && !monitoringData.countCheckResults) {
+      console.log('Миграция: добавление countCheckResults[]');
+      monitoringData.countCheckResults = [];
+      await chrome.storage.local.set({ monitoringData });
+    }
+    
+    if (needsSave) {
+      await chrome.storage.sync.set({ settings });
+      console.log('Настройки успешно мигрированы');
+    } else {
+      console.log('Миграция не требуется');
+    }
+  } catch (error) {
+    console.error('Ошибка при миграции настроек:', error);
+  }
+}
 
 /**
  * Создает alarm для периодического мониторинга
@@ -90,8 +154,27 @@ async function checkAndMonitor() {
     // Проверяем, есть ли настройки
     const { settings } = await chrome.storage.sync.get(['settings']);
     
-    if (!settings || !settings.boardId || !settings.rules || settings.rules.length === 0) {
-      console.log('Мониторинг пропущен: не настроены параметры');
+    if (!settings) {
+      console.log('Мониторинг пропущен: настройки не найдены');
+      return;
+    }
+    
+    // Определяем основную доску (поддержка старой и новой структуры)
+    const defaultBoard = settings.boards?.find(b => b.isDefault) || 
+                         settings.boards?.[0] || 
+                         { id: settings.boardId };
+    
+    if (!defaultBoard || !defaultBoard.id) {
+      console.log('Мониторинг пропущен: не указана доска');
+      return;
+    }
+    
+    // Проверяем есть ли хоть какие-то правила (обычные или подсчета)
+    const hasRules = (settings.rules && settings.rules.length > 0) || 
+                     (settings.countRules && settings.countRules.length > 0);
+    
+    if (!hasRules) {
+      console.log('Мониторинг пропущен: не настроены правила');
       return;
     }
     
@@ -107,7 +190,7 @@ async function checkAndMonitor() {
     const boardTabs = tabs.filter(tab => 
       tab.url.includes('/secure/RapidBoard.jspa') || 
       tab.url.includes('/boards/') ||
-      tab.url.includes(`rapidView=${settings.boardId}`)
+      tab.url.includes(`rapidView=${defaultBoard.id}`)
     );
     
     if (boardTabs.length === 0) {
@@ -128,7 +211,19 @@ async function checkAndMonitor() {
  */
 async function monitorBoard(settings) {
   console.log('[DEBUG] ========== НАЧАЛО МОНИТОРИНГА ДОСКИ ==========');
-  console.log('[DEBUG] BoardId:', settings.boardId);
+  
+  // Определяем основную доску (поддержка старой и новой структуры)
+  const defaultBoard = settings.boards?.find(b => b.isDefault) || 
+                       settings.boards?.[0] || 
+                       { id: settings.boardId };
+  
+  if (!defaultBoard || !defaultBoard.id) {
+    console.error('[DEBUG] Основная доска не найдена в настройках');
+    await NotificationManager.notifyError('Основная доска не настроена');
+    return;
+  }
+  
+  console.log('[DEBUG] BoardId:', defaultBoard.id);
   console.log('[DEBUG] JiraUrl:', settings.jiraUrl);
   console.log('[DEBUG] Количество правил:', settings.rules?.length || 0);
   console.log('[DEBUG] Правила:', JSON.stringify(settings.rules, null, 2));
@@ -140,12 +235,42 @@ async function monitorBoard(settings) {
     // Шаг 1: Определяем какие колонки нам нужны из правил (ОПТИМИЗАЦИЯ)
     console.log('[DEBUG] === ШАГ 1: Определение нужных колонок из правил ===');
     const requiredColumns = new Set();
-    settings.rules.forEach(rule => {
-      if (rule.columnName) {
-        requiredColumns.add(rule.columnName);
-      }
-    });
-    console.log(`[DEBUG] Нужные колонки: [${Array.from(requiredColumns).join(', ')}]`);
+    const activeRules = settings.rules.filter(rule => !rule.disabled); // Фильтруем отключенные правила
+    console.log(`[DEBUG] Активных правил: ${activeRules.length} из ${settings.rules.length}`);
+    
+    // Проверяем есть ли правила подсчета задач
+    const hasCountRules = settings.countRules && settings.countRules.length > 0;
+    
+    // Если нет активных правил приоритетов И нет правил подсчета - завершаем мониторинг
+    if (activeRules.length === 0 && !hasCountRules) {
+      console.log('[DEBUG] Нет активных правил мониторинга и правил подсчета, завершаем мониторинг');
+      await updateMonitoringData({
+        lastCheck: new Date().toISOString(),
+        checkedCount: 0,
+        message: 'Нет активных правил для мониторинга'
+      });
+      return;
+    }
+    
+    // Если нет активных правил приоритетов, но есть правила подсчета - пропускаем мониторинг приоритетов
+    if (activeRules.length === 0) {
+      console.log('[DEBUG] Нет активных правил приоритетов, пропускаем мониторинг приоритетов');
+      console.log('[DEBUG] Переходим к проверке правил подсчета задач');
+    }
+    
+    // Выполняем мониторинг приоритетов только если есть активные правила
+    if (activeRules.length > 0) {
+      activeRules.forEach(rule => {
+        if (rule.columnName) {
+          requiredColumns.add(rule.columnName);
+        }
+      });
+      console.log(`[DEBUG] Нужные колонки: [${Array.from(requiredColumns).join(', ')}]`);
+      
+      // Если нет нужных колонок - пропускаем мониторинг приоритетов
+      if (requiredColumns.size === 0) {
+        console.log('[DEBUG] Нет колонок для мониторинга приоритетов, пропускаем');
+      } else {
     
     // Шаг 2: Загружаем статусы ТОЛЬКО для нужных колонок (ОПТИМИЗАЦИЯ)
     console.log('[DEBUG] === ШАГ 2: Загрузка статусов только для нужных колонок ===');
@@ -154,7 +279,7 @@ async function monitorBoard(settings) {
     for (const columnName of requiredColumns) {
       console.log(`[DEBUG] Загрузка статусов для колонки "${columnName}"...`);
       try {
-        const statuses = await jiraApi.getColumnStatuses(settings.boardId, columnName);
+        const statuses = await jiraApi.getColumnStatuses(defaultBoard.id, columnName);
         columnToStatuses[columnName] = statuses;
         console.log(`[DEBUG] Колонка "${columnName}": загружено ${statuses.length} статусов [${statuses.map(s => s.name).join(', ')}]`);
       } catch (error) {
@@ -167,7 +292,7 @@ async function monitorBoard(settings) {
     console.log('[DEBUG] === ШАГ 3: Определение конкретных статусов для загрузки задач ===');
     const relevantStatuses = new Set();
     
-    settings.rules.forEach(rule => {
+    activeRules.forEach(rule => {
       const columnName = rule.columnName;
       
       if (rule.sourceStatus) {
@@ -188,9 +313,20 @@ async function monitorBoard(settings) {
     console.log(`[DEBUG] Итого статусов для загрузки задач: ${statusNamesArray.length}`);
     console.log(`[DEBUG] Список статусов: [${statusNamesArray.join(', ')}]`);
     
+    // Если нет статусов для загрузки - завершаем мониторинг
+    if (statusNamesArray.length === 0) {
+      console.log('[DEBUG] Нет статусов для загрузки задач, пропускаем загрузку');
+      await updateMonitoringData({
+        lastCheck: new Date().toISOString(),
+        checkedCount: 0,
+        message: 'Нет статусов для загрузки задач'
+      });
+      return;
+    }
+    
     // Шаг 4: Загружаем ТОЛЬКО задачи с нужными статусами и changelog (ОПТИМИЗАЦИЯ)
     console.log('[DEBUG] === ШАГ 4: Загрузка задач с фильтром по статусам ===');
-    const issues = await jiraApi.getBoardIssues(settings.boardId, true, statusNamesArray);
+    const issues = await jiraApi.getBoardIssues(defaultBoard.id, true, statusNamesArray);
     console.log(`[DEBUG] Загружено задач: ${issues.length}`);
     
     // Показываем первые несколько задач для отладки
@@ -211,7 +347,7 @@ async function monitorBoard(settings) {
     
     // Шаг 5: Проверяем задачи по правилам (передаем columnToStatuses для правильной проверки)
     console.log('[DEBUG] === ШАГ 5: Проверка задач по правилам ===');
-    const issuesRequiringAction = TimeCalculator.checkAllIssues(issues, settings.rules, columnToStatuses);
+    const issuesRequiringAction = TimeCalculator.checkAllIssues(issues, activeRules, columnToStatuses);
     console.log(`[DEBUG] Задач требующих действий: ${issuesRequiringAction.length}`);
     
     if (issuesRequiringAction.length === 0) {
@@ -460,14 +596,31 @@ async function monitorBoard(settings) {
       await NotificationManager.notifyMultipleIssues(processedIssuesObjects, settings.jiraUrl);
     }
     
-    // Обновляем данные мониторинга
-    await updateMonitoringData({
-      lastCheck: new Date().toISOString(),
-      processedIssues: processedIssues,
-      recentActions: [...processedResults, ...(monitoringData?.recentActions || [])].slice(0, 50)
-    });
+        // Обновляем данные мониторинга
+        await updateMonitoringData({
+          lastCheck: new Date().toISOString(),
+          processedIssues: processedIssues,
+          recentActions: [...processedResults, ...(monitoringData?.recentActions || [])].slice(0, 50)
+        });
+        
+        console.log(`Мониторинг приоритетов завершен. Обработано задач: ${processedResults.length}`);
+      }
+    } else {
+      console.log('[DEBUG] Мониторинг приоритетов пропущен - нет активных правил');
+      
+      // Обновляем данные мониторинга даже если мониторинг приоритетов пропущен
+      await updateMonitoringData({
+        lastCheck: new Date().toISOString(),
+        checkedCount: 0,
+        message: 'Мониторинг приоритетов пропущен - нет активных правил'
+      });
+    }
     
-    console.log(`Мониторинг завершен. Обработано задач: ${processedResults.length}`);
+    // Проверка правил подсчета задач (swimlanes)
+    if (settings.countRules && settings.countRules.length > 0) {
+      console.log('[DEBUG] === ПРОВЕРКА ПРАВИЛ ПОДСЧЕТА ЗАДАЧ ===');
+      await checkCountRules(settings);
+    }
     
   } catch (error) {
     console.error('Ошибка при мониторинге доски:', error);
@@ -526,6 +679,116 @@ async function updateMonitoringData(data) {
 }
 
 /**
+ * Проверяет правила подсчета задач (swimlanes + колонки)
+ */
+async function checkCountRules(settings) {
+  console.log('[COUNT] Начало проверки правил подсчета');
+  
+  try {
+    const jiraApi = new JiraAPI(settings.jiraUrl);
+    const countRules = settings.countRules || [];
+    
+    // Группируем правила по доскам (фильтруем правила без boardId)
+    const rulesByBoard = {};
+    countRules.forEach(rule => {
+      const boardId = rule.boardId;
+      
+      // Пропускаем правила без boardId
+      if (!boardId || boardId === 'undefined' || boardId === '') {
+        console.warn(`[COUNT] Пропущено правило без boardId:`, rule);
+        return;
+      }
+      
+      if (!rulesByBoard[boardId]) {
+        rulesByBoard[boardId] = [];
+      }
+      rulesByBoard[boardId].push(rule);
+    });
+    
+    console.log(`[COUNT] Правила сгруппированы по ${Object.keys(rulesByBoard).length} доскам`);
+    
+    // Проверяем правила для каждой доски
+    const allResults = [];
+    
+    for (const [boardId, rules] of Object.entries(rulesByBoard)) {
+      console.log(`[COUNT] Проверка доски ${boardId}, правил: ${rules.length}`);
+      
+      // Дополнительная проверка boardId
+      if (!boardId || boardId === 'undefined' || boardId === '') {
+        console.warn(`[COUNT] Пропущена доска с некорректным boardId: "${boardId}"`);
+        continue;
+      }
+      
+      try {
+        // Загружаем конфигурацию доски (колонки и статусы)
+        const columnToStatuses = {};
+        const requiredColumns = new Set();
+        
+        rules.forEach(rule => {
+          rule.columnNames.forEach(colName => requiredColumns.add(colName));
+        });
+        
+        console.log(`[COUNT] Требуемые колонки для доски ${boardId}: [${Array.from(requiredColumns).join(', ')}]`);
+        
+        // Загружаем статусы для нужных колонок
+        for (const columnName of requiredColumns) {
+          try {
+            const statuses = await jiraApi.getColumnStatuses(boardId, columnName);
+            columnToStatuses[columnName] = statuses;
+            console.log(`[COUNT] Колонка "${columnName}": загружено ${statuses.length} статусов`);
+          } catch (error) {
+            console.error(`[COUNT] Ошибка загрузки статусов для колонки "${columnName}":`, error);
+            columnToStatuses[columnName] = [];
+          }
+        }
+        
+        // Проверяем правила подсчета и получаем результаты для всех правил
+        const allRuleResults = await checkAllCountRules(
+          boardId,
+          jiraApi,
+          rules,
+          columnToStatuses
+        );
+        
+        console.log(`[COUNT] Для доски ${boardId} проверено ${allRuleResults.length} правил`);
+        
+        // Логируем результаты
+        for (const result of allRuleResults) {
+          const board = settings.boards?.find(b => b.id === boardId) || { name: `Доска ${boardId}` };
+          const status = result.count > result.threshold ? 'превышен' : 'норма';
+          console.log(`[COUNT] Правило: ${result.rule.swimlaneName} / ${result.rule.columnNames.join(',')} - ${result.count}/${result.threshold} (${status})`);
+        }
+        
+        allResults.push(...allRuleResults);
+        
+      } catch (error) {
+        console.error(`[COUNT] Ошибка при проверке доски ${boardId}:`, error);
+      }
+    }
+    
+    // Сохраняем только превышения в историю
+    const exceededResults = allResults.filter(result => result.count >= result.threshold);
+    if (exceededResults.length > 0) {
+      const { monitoringData } = await chrome.storage.local.get(['monitoringData']);
+      const countCheckResults = monitoringData?.countCheckResults || [];
+      
+      await updateMonitoringData({
+        countCheckResults: [...exceededResults, ...countCheckResults].slice(0, 50)
+      });
+    }
+    
+    // Отправляем все результаты в content script для отображения плашек
+    await sendCountResultsToContentScript(allResults, settings);
+    
+    console.log(`[COUNT] Проверка правил подсчета завершена. Всего превышений: ${exceededResults.length}`);
+    
+  } catch (error) {
+    console.error('[COUNT] Ошибка при проверке правил подсчета:', error);
+    await NotificationManager.notifyError(`Ошибка проверки правил подсчета: ${error.message}`);
+  }
+}
+
+/**
  * Обработка сообщений от popup и content scripts
  */
 chrome.runtime.onMessage.addListener(function(request, sender, sendResponse) {
@@ -540,9 +803,22 @@ chrome.runtime.onMessage.addListener(function(request, sender, sendResponse) {
         
         console.log('Настройки загружены:', settings);
         
-        if (!settings || !settings.boardId || !settings.rules || settings.rules.length === 0) {
-          console.error('Настройки не заданы или некорректны');
-          sendResponse({ success: false, error: 'Настройки не заданы' });
+        // Проверяем наличие настроек (поддержка старой и новой структуры)
+        const hasBoard = settings?.boards?.length > 0 || settings?.boardId;
+        const hasAnyRules = (settings?.rules && settings.rules.length > 0) || 
+                            (settings?.countRules && settings.countRules.length > 0);
+        
+        if (!settings || !hasBoard || !hasAnyRules) {
+          console.error('Настройки не заданы или некорректны:', { 
+            hasSettings: !!settings, 
+            hasBoard, 
+            hasAnyRules,
+            boards: settings?.boards,
+            boardId: settings?.boardId,
+            rulesCount: settings?.rules?.length || 0,
+            countRulesCount: settings?.countRules?.length || 0
+          });
+          sendResponse({ success: false, error: 'Настройки не заданы. Добавьте доску и хотя бы одно правило.' });
           return;
         }
         
@@ -775,7 +1051,190 @@ chrome.runtime.onMessage.addListener(function(request, sender, sendResponse) {
     
     return true;
   }
+  
+  if (request.action === 'loadBoardSwimlanes') {
+    // Загрузка swimlanes с доски
+    (async () => {
+      try {
+        const jiraApi = new JiraAPI(request.jiraUrl);
+        const swimlanes = await jiraApi.getBoardSwimlanes(request.boardId);
+        
+        console.log(`Загружено swimlanes для доски ${request.boardId}:`, swimlanes.length);
+        console.log('Swimlanes:', swimlanes.map(s => s.name).join(', '));
+        
+        sendResponse({
+          success: true,
+          swimlanes: swimlanes
+        });
+      } catch (error) {
+        console.error('Ошибка загрузки swimlanes:', error);
+        sendResponse({ success: false, error: error.message });
+      }
+    })();
+    
+    return true;
+  }
 });
+
+/**
+ * Проверяет все правила подсчета и возвращает результаты для всех правил (не только превышений)
+ * @param {string} boardId - ID доски
+ * @param {JiraAPI} jiraApi - Экземпляр JiraAPI
+ * @param {Array} countRules - Массив правил подсчета
+ * @param {object} columnToStatuses - Mapping колонок к статусам
+ * @returns {Promise<Array>} - Массив объектов с информацией о всех правилах
+ */
+async function checkAllCountRules(boardId, jiraApi, countRules, columnToStatuses) {
+  console.log(`[COUNT] Проверка ${countRules.length} правил подсчета для доски ${boardId}`);
+  
+  // Загружаем конфигурацию swimlanes для доски
+  let swimlanesConfig = null;
+  try {
+    swimlanesConfig = await jiraApi.getBoardSwimlanes(boardId);
+    console.log(`[COUNT] Загружена конфигурация swimlanes: ${swimlanesConfig.length} swimlanes`);
+    if (swimlanesConfig.length > 0) {
+      console.log(`[COUNT] Swimlanes: ${swimlanesConfig.map(s => s.name).join(', ')}`);
+    }
+  } catch (error) {
+    console.error(`[COUNT] Ошибка загрузки конфигурации swimlanes:`, error);
+  }
+  
+  const results = [];
+  
+  for (const rule of countRules) {
+    try {
+      console.log(`[COUNT] Проверка правила:`, rule);
+      
+      // Собираем статусы из указанных колонок
+      const relevantStatuses = new Set();
+      rule.columnNames.forEach(columnName => {
+        const statusesInColumn = columnToStatuses[columnName] || [];
+        statusesInColumn.forEach(statusData => {
+          relevantStatuses.add(statusData.name);
+        });
+      });
+      
+      const statusNamesArray = Array.from(relevantStatuses);
+      console.log(`[COUNT] Загрузка задач для статусов: [${statusNamesArray.join(', ')}]`);
+      
+      // Загружаем задачи с доски с фильтром по статусам
+      const issues = await jiraApi.getBoardIssues(boardId, false, statusNamesArray);
+      console.log(`[COUNT] Загружено задач: ${issues.length}`);
+      
+      // Подсчитываем задачи в указанном swimlane и колонках
+      const count = SwimlaneMonitor.countIssuesInSwimlaneColumns(
+        issues,
+        rule.swimlaneName,
+        rule.columnNames,
+        columnToStatuses,
+        swimlanesConfig
+      );
+      
+      console.log(`[COUNT] Подсчет завершен: ${count} задач (порог: ${rule.threshold})`);
+      
+      // Добавляем результат для всех правил (не только превышений)
+      results.push({
+        rule,
+        count,
+        threshold: rule.threshold,
+        operator: rule.operator || '>=',
+        boardId,
+        timestamp: new Date().toISOString()
+      });
+      
+    } catch (error) {
+      console.error(`[COUNT] Ошибка при проверке правила:`, rule, error);
+    }
+  }
+  
+  console.log(`[COUNT] Проверка завершена. Всего правил проверено: ${results.length}`);
+  return results;
+}
+
+/**
+ * Отправляет результаты проверки правил подсчета в content script
+ */
+async function sendCountResultsToContentScript(results, settings) {
+  try {
+    // Находим основную доску
+    const defaultBoard = settings.boards?.find(b => b.isDefault) || settings.boards?.[0];
+    
+    if (!defaultBoard) {
+      console.log('[COUNT] Основная доска не найдена, не отправляем результаты в content script');
+      return;
+    }
+    
+    // Ищем вкладки с основной доской
+    const tabs = await chrome.tabs.query({ url: `${settings.jiraUrl}/*` });
+    const boardTabs = tabs.filter(tab => 
+      tab.url.includes('/secure/RapidBoard.jspa') || 
+      tab.url.includes('/boards/') ||
+      tab.url.includes(`rapidView=${defaultBoard.id}`)
+    );
+    
+    if (boardTabs.length === 0) {
+      console.log('[COUNT] Нет открытых вкладок с основной доской');
+      return;
+    }
+    
+    // Отправляем результаты во все вкладки с основной доской
+    for (const tab of boardTabs) {
+      try {
+        await chrome.tabs.sendMessage(tab.id, {
+          action: 'updateCountWidgets',
+          results: results,
+          defaultBoardId: defaultBoard.id
+        });
+        console.log(`[COUNT] Результаты отправлены в content script (вкладка ${tab.id})`);
+      } catch (error) {
+        console.log(`[COUNT] Не удалось отправить в content script (вкладка ${tab.id}):`, error.message);
+        
+        // Если content script не отвечает, попробуем перезагрузить его
+        if (error.message.includes('Could not establish connection')) {
+          try {
+            console.log(`[COUNT] Попытка перезагрузки content script для вкладки ${tab.id}`);
+            await chrome.scripting.executeScript({
+              target: { tabId: tab.id },
+              files: ['content.js']
+            });
+            
+            // Ждем немного и пробуем снова
+            await new Promise(resolve => setTimeout(resolve, 1000));
+            
+            await chrome.tabs.sendMessage(tab.id, {
+              action: 'updateCountWidgets',
+              results: results,
+              defaultBoardId: defaultBoard.id
+            });
+            console.log(`[COUNT] Результаты отправлены после перезагрузки content script (вкладка ${tab.id})`);
+          } catch (retryError) {
+            console.log(`[COUNT] Не удалось перезагрузить content script (вкладка ${tab.id}):`, retryError.message);
+            
+            // Последняя попытка - отправка через DOM событие
+            try {
+              await chrome.scripting.executeScript({
+                target: { tabId: tab.id },
+                func: (results, defaultBoardId) => {
+                  const event = new CustomEvent('jiraCountWidgetsUpdate', {
+                    detail: { results, defaultBoardId }
+                  });
+                  window.dispatchEvent(event);
+                },
+                args: [results, defaultBoard.id]
+              });
+              console.log(`[COUNT] Результаты отправлены через DOM событие (вкладка ${tab.id})`);
+            } catch (domError) {
+              console.log(`[COUNT] Не удалось отправить через DOM событие (вкладка ${tab.id}):`, domError.message);
+            }
+          }
+        }
+      }
+    }
+    
+  } catch (error) {
+    console.error('[COUNT] Ошибка при отправке результатов в content script:', error);
+  }
+}
 
 // Первоначальная проверка при запуске
 console.log('Background worker готов к работе');

@@ -13,8 +13,12 @@ async function initializePopup() {
     // Загружаем настройки
     const { settings } = await chrome.storage.sync.get(['settings']);
     
-    // Проверяем наличие настроек
-    if (!settings || !settings.boardId || !settings.rules || settings.rules.length === 0) {
+    // Проверяем наличие настроек (поддержка старой и новой структуры)
+    const hasBoard = settings?.boards?.length > 0 || settings?.boardId;
+    const hasAnyRules = (settings?.rules && settings.rules.length > 0) || 
+                        (settings?.countRules && settings.countRules.length > 0);
+    
+    if (!settings || !hasBoard || !hasAnyRules) {
       showEmptyState();
       updateMonitoringStatus('inactive', 'Не настроен');
       return;

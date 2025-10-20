@@ -160,6 +160,12 @@ chrome.runtime.onMessage.addListener(function(request, sender, sendResponse) {
     sendResponse({ success: true });
   }
   
+  if (request.action === 'updateCountWidgets') {
+    // Обновляем плашки с количеством задач
+    updateCountWidgets(request.results, request.defaultBoardId);
+    sendResponse({ success: true });
+  }
+  
   return true;
 });
 
@@ -197,5 +203,96 @@ window.addEventListener('load', () => {
 // Проверка при загрузке скрипта
 checkIfOnBoardPage();
 updateIndicator();
+
+// Обработчик DOM события для обновления плашек (резервный способ)
+window.addEventListener('jiraCountWidgetsUpdate', (event) => {
+  console.log('[WIDGET] Получено DOM событие для обновления плашек:', event.detail);
+  updateCountWidgets(event.detail.results, event.detail.defaultBoardId);
+});
+
+/**
+ * Обновляет плашки с количеством задач
+ * @param {Array} results - Результаты проверки правил подсчета
+ * @param {string} defaultBoardId - ID основной доски
+ */
+function updateCountWidgets(results, defaultBoardId) {
+  console.log('[WIDGET] Обновление плашек с количеством задач:', results);
+  console.log('[WIDGET] Текущий boardId:', currentBoardId);
+  console.log('[WIDGET] Основной boardId:', defaultBoardId);
+  
+  // Проверяем, находимся ли мы на основной доске
+  if (currentBoardId !== defaultBoardId) {
+    console.log('[WIDGET] Не на основной доске, скрываем плашки');
+    removeCountWidgets();
+    return;
+  }
+  
+  // Удаляем старые плашки
+  removeCountWidgets();
+  
+  if (!results || results.length === 0) {
+    console.log('[WIDGET] Нет результатов для отображения');
+    return;
+  }
+  
+  console.log(`[WIDGET] Создаем ${results.length} плашек`);
+  
+  // Создаем плашки для каждого результата
+  results.forEach((result, index) => {
+    createCountWidget(result, index);
+  });
+}
+
+/**
+ * Создает плашку с количеством задач
+ * @param {object} result - Результат проверки правила
+ * @param {number} index - Индекс для позиционирования
+ */
+function createCountWidget(result, index) {
+  const widget = document.createElement('div');
+  widget.className = 'jira-count-widget';
+  widget.dataset.ruleId = `${result.rule.swimlaneName}-${result.rule.columnNames.join('-')}`;
+  
+  // Определяем цвет в зависимости от количества задач
+  let colorClass = 'green';
+  if (result.count > result.threshold) {
+    colorClass = 'red';
+  } else if (result.count === result.threshold) {
+    colorClass = 'yellow';
+  }
+  
+  widget.classList.add(colorClass);
+  
+  // Формируем текст для отображения
+  const ruleName = result.rule.swimlaneName || 'Правило';
+  const columnsText = result.rule.columnNames.length > 2 
+    ? `${result.rule.columnNames.slice(0, 2).join(', ')} +${result.rule.columnNames.length - 2}`
+    : result.rule.columnNames.join(', ');
+  
+  widget.innerHTML = `
+    <div class="widget-header">
+      <span class="widget-title">${ruleName}</span>
+      <span class="widget-count">${result.count}/${result.threshold}</span>
+    </div>
+    <div class="widget-details">
+      <span class="widget-columns">${columnsText}</span>
+    </div>
+  `;
+  
+  // Позиционируем плашку (вертикальный стек)
+  widget.style.bottom = `${20 + index * 80}px`;
+  
+  document.body.appendChild(widget);
+  
+  console.log(`[WIDGET] Создана плашка для правила: ${ruleName} (${result.count}/${result.threshold})`);
+}
+
+/**
+ * Удаляет все плашки с количеством задач
+ */
+function removeCountWidgets() {
+  const widgets = document.querySelectorAll('.jira-count-widget');
+  widgets.forEach(widget => widget.remove());
+}
 
 console.log('Content script инициализирован');

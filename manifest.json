@@ -1,15 +1,16 @@
 {
   "manifest_version": 3,
   "name": "Jira Kanban Monitor",
-  "version": "1.4.1",
-  "description": "Мониторинг задач на Jira DC Kanban досках с автоматическим повышением приоритета",
+  "version": "1.4.2",
+  "description": "Мониторинг задач на Jira DC Kanban досках с автоматическим повышением приоритета и отслеживанием количества задач по swimlanes",
   "permissions": [
     "activeTab",
     "storage",
     "tabs",
     "notifications",
     "alarms",
-    "cookies"
+    "cookies",
+    "scripting"
   ],
   "host_permissions": [
     "https://jira.tochka.com/*"

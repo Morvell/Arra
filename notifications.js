@@ -109,6 +109,7 @@ class NotificationManager {
     return notificationId;
   }
 
+
   /**
    * Инициализирует обработчики событий уведомлений
    */

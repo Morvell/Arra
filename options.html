@@ -30,23 +30,6 @@
         </div>
 
         <div class="form-group">
-          <label for="boardId">ID доски:</label>
-          <div class="input-with-button">
-            <input 
-              type="text" 
-              id="boardId" 
-              placeholder="2358"
-              value="2358"
-            >
-            <button id="loadColumnsBtn" class="btn-icon-text" type="button" title="Загрузить колонки доски">
-              🔄 Загрузить колонки
-            </button>
-          </div>
-          <small>ID Kanban доски для мониторинга (по умолчанию: 2358). Можно найти в URL доски.</small>
-          <div id="columnsStatus" class="status-mini"></div>
-        </div>
-
-        <div class="form-group">
           <label>Приоритеты:</label>
           <button id="loadPrioritiesBtn" class="btn-icon-text" type="button" title="Загрузить приоритеты из Jira">
             ⭐ Загрузить приоритеты
@@ -59,6 +42,23 @@
           🔗 Тестировать подключение
         </button>
         <div id="connectionStatus" class="status-message"></div>
+      </section>
+
+      <!-- Доски для мониторинга -->
+      <section class="section">
+        <h2>Доски для мониторинга</h2>
+        <p class="description">
+          Настройте доски, которые будут отслеживаться расширением.
+          Основная доска используется для правил приоритетов.
+        </p>
+
+        <div id="boardsContainer" class="board-list">
+          <!-- Доски будут добавлены динамически -->
+        </div>
+
+        <button id="addBoard" class="btn btn-secondary">
+          ➕ Добавить доску
+        </button>
       </section>
 
       <!-- Настройки мониторинга -->
@@ -90,10 +90,11 @@
 
       <!-- Правила мониторинга -->
       <section class="section">
-        <h2>Правила мониторинга</h2>
+        <h2>Правила мониторинга приоритетов</h2>
         <p class="description">
           Добавьте правила для отслеживания времени задач в определенных колонках (статусах).
           Когда задача находится в колонке дольше указанного времени, её приоритет будет автоматически повышен.
+          Правила применяются к основной доске.
         </p>
 
         <div id="rulesContainer">
@@ -102,6 +103,23 @@
 
         <button id="addRule" class="btn btn-secondary">
           ➕ Добавить правило
+        </button>
+      </section>
+
+      <!-- Правила подсчета задач (Swimlanes) -->
+      <section class="section">
+        <h2>Мониторинг количества задач (Swimlanes)</h2>
+        <p class="description">
+          Настройте правила для отслеживания количества задач в определенных swimlanes и колонках.
+          При превышении порога вы будете получать уведомления при каждой проверке.
+        </p>
+
+        <div id="countRulesContainer" class="count-rules-list">
+          <!-- Правила подсчета будут добавлены динамически -->
+        </div>
+
+        <button id="addCountRule" class="btn btn-secondary">
+          ➕ Добавить правило подсчета
         </button>
       </section>
 

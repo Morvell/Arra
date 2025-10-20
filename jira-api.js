@@ -444,6 +444,173 @@ class JiraAPI {
       })
     });
   }
+
+  /**
+   * Получает список swimlanes с доски
+   * @param {string} boardId - ID доски
+   * @returns {Promise<Array>} - Массив swimlanes
+   */
+  async getBoardSwimlanes(boardId) {
+    try {
+      console.log('[DEBUG] Загрузка swimlanes для доски', boardId);
+      
+      // Используем правильный GreenHopper API endpoint для получения полной конфигурации доски
+      // Этот endpoint используется самим Jira UI и содержит всю конфигурацию включая swimlanes
+      const response = await this.request(`/rest/greenhopper/1.0/rapidviewconfig/editmodel.json?rapidViewId=${boardId}`);
+      
+      console.log('[DEBUG] Полный ответ от editmodel API:', JSON.stringify(response, null, 2));
+      console.log('[DEBUG] Тип ответа:', typeof response);
+      console.log('[DEBUG] Ключи объекта ответа:', response ? Object.keys(response) : 'null');
+      
+      const swimlanes = [];
+      
+      // Правильная структура: response.swimlanesConfig.swimlanes
+      if (response && response.swimlanesConfig && response.swimlanesConfig.swimlanes) {
+        console.log('[DEBUG] Найден swimlanesConfig.swimlanes, длина:', response.swimlanesConfig.swimlanes.length);
+        console.log('[DEBUG] Полная структура swimlanesConfig:', JSON.stringify(response.swimlanesConfig, null, 2));
+        
+        response.swimlanesConfig.swimlanes.forEach(swimlane => {
+          console.log('[DEBUG] Обработка swimlane:', swimlane);
+          console.log('[DEBUG] Полная структура swimlane:', JSON.stringify(swimlane, null, 2));
+          
+          const swimlaneData = {
+            id: String(swimlane.id),
+            name: swimlane.name,
+            description: swimlane.description || '',
+            type: swimlane.type || 'unknown',
+            // Сохраняем все дополнительные поля, включая возможные фильтры
+            rawData: swimlane
+          };
+          
+          // Ищем JQL запрос или другие фильтры
+          if (swimlane.query) {
+            swimlaneData.query = swimlane.query;
+            console.log(`[DEBUG] Найден query для swimlane "${swimlane.name}":`, swimlane.query);
+          }
+          
+          if (swimlane.jql) {
+            swimlaneData.jql = swimlane.jql;
+            console.log(`[DEBUG] Найден JQL для swimlane "${swimlane.name}":`, swimlane.jql);
+          }
+          
+          if (swimlane.field) {
+            swimlaneData.field = swimlane.field;
+            console.log(`[DEBUG] Найден field для swimlane "${swimlane.name}":`, swimlane.field);
+          }
+          
+          if (swimlane.values) {
+            swimlaneData.values = swimlane.values;
+            console.log(`[DEBUG] Найден values для swimlane "${swimlane.name}":`, swimlane.values);
+          }
+          
+          swimlanes.push(swimlaneData);
+        });
+      } else {
+        console.warn('[DEBUG] swimlanesConfig.swimlanes не найден в ответе!');
+        console.log('[DEBUG] Доступные ключи верхнего уровня:', response ? Object.keys(response) : 'null');
+      }
+      
+      // Удаляем дубликаты по имени
+      const uniqueSwimlanes = Array.from(
+        new Map(swimlanes.map(s => [s.name, s])).values()
+      );
+      
+      console.log(`[DEBUG] Загружено уникальных swimlanes: ${uniqueSwimlanes.length}`);
+      
+      if (uniqueSwimlanes.length > 0) {
+        console.log('[DEBUG] Названия swimlanes:', uniqueSwimlanes.map(s => s.name).join(', '));
+      } else {
+        console.warn('[DEBUG] Swimlanes не найдены в ответе. Структура ответа не соответствует ожидаемой.');
+      }
+      
+      return uniqueSwimlanes;
+    } catch (error) {
+      console.error('[ERROR] Не удалось загрузить swimlanes через editmodel API:', error);
+      console.error('[ERROR] Stack trace:', error.stack);
+      
+      // Возвращаем пустой массив - пользователь сможет ввести название вручную
+      return [];
+    }
+  }
+
+  /**
+   * Получает задачи с доски с фильтрацией по swimlane
+   * @param {string} boardId - ID доски
+   * @param {Array<string>} statusNames - Фильтр по статусам (для колонок)
+   * @param {string} swimlaneName - Название swimlane (опционально)
+   * @returns {Promise<Array>} - Массив задач
+   */
+  async getBoardIssuesWithSwimlane(boardId, statusNames = null, swimlaneName = null) {
+    console.log(`[DEBUG] Загрузка задач для swimlane "${swimlaneName}", статусы: [${statusNames?.join(', ') || 'все'}]`);
+    
+    // Загружаем задачи с фильтром по статусам
+    const issues = await this.getBoardIssues(boardId, false, statusNames);
+    
+    // Если swimlane не указан - возвращаем все задачи
+    if (!swimlaneName) {
+      return issues;
+    }
+    
+    // Фильтруем задачи по swimlane
+    // Swimlane может быть определен через различные поля:
+    // 1. Epic (fields.epic)
+    // 2. Custom field (fields.customfield_*)
+    // 3. Assignee, Priority и т.д.
+    
+    const config = await this.getBoardConfiguration(boardId);
+    let filteredIssues = issues;
+    
+    if (config.swimlaneConfig) {
+      if (config.swimlaneConfig.type === 'query') {
+        // Для query-based swimlanes нужно искать задачи, соответствующие query с таким именем
+        // Это сложно сделать на клиенте, поэтому просто возвращаем все задачи
+        console.log('[DEBUG] Query-based swimlanes - возвращаем все задачи для фильтрации на клиенте');
+      } else if (config.swimlaneConfig.type === 'field') {
+        // Фильтруем по полю
+        const fieldName = config.swimlaneConfig.field;
+        console.log(`[DEBUG] Фильтрация по полю: ${fieldName}, значение: ${swimlaneName}`);
+        
+        filteredIssues = issues.filter(issue => {
+          const fieldValue = this._getFieldValue(issue, fieldName);
+          return fieldValue && fieldValue.toString().toLowerCase() === swimlaneName.toLowerCase();
+        });
+      }
+    } else {
+      // Если swimlanes не настроены, пытаемся найти по Epic name
+      console.log('[DEBUG] Swimlanes не настроены, пытаемся фильтровать по Epic');
+      filteredIssues = issues.filter(issue => {
+        const epicName = issue.fields.epic?.name || issue.fields.customfield_10008?.name;
+        return epicName && epicName.toLowerCase().includes(swimlaneName.toLowerCase());
+      });
+    }
+    
+    console.log(`[DEBUG] Отфильтровано задач: ${filteredIssues.length} из ${issues.length}`);
+    return filteredIssues;
+  }
+
+  /**
+   * Вспомогательный метод для получения значения поля
+   * @private
+   */
+  _getFieldValue(issue, fieldPath) {
+    const parts = fieldPath.split('.');
+    let value = issue.fields;
+    
+    for (const part of parts) {
+      if (value && typeof value === 'object') {
+        value = value[part];
+      } else {
+        return null;
+      }
+    }
+    
+    // Если это объект с name - возвращаем name
+    if (value && typeof value === 'object' && value.name) {
+      return value.name;
+    }
+    
+    return value;
+  }
 }
 
 // Экспорт для использования в других модулях

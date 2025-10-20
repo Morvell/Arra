@@ -200,6 +200,12 @@ class TimeCalculator {
     const currentStatus = issue.fields.status.name;
     const currentPriority = issue.fields.priority?.name || 'Medium';
     
+    // Пропускаем отключенные правила
+    if (rule.disabled) {
+      console.log(`[DEBUG] ${issueKey}: правило цепочки отключено, пропускаем`);
+      return null;
+    }
+    
     console.log(`[DEBUG] ${issueKey}: Проверка по правилу цепочки приоритетов`);
     
     // Проверка по статусу (как в обычных правилах)
@@ -279,6 +285,12 @@ class TimeCalculator {
     for (let i = 0; i < rules.length; i++) {
       const rule = rules[i];
       
+      // Пропускаем отключенные правила
+      if (rule.disabled) {
+        console.log(`[DEBUG] ${issueKey}: правило ${i + 1} отключено, пропускаем`);
+        continue;
+      }
+      
       // Если это правило цепочки - используем специальную логику
       if (rule.ruleType === 'priority-chain') {
         console.log(`[DEBUG] ${issueKey}: обработка правила ${i + 1} (цепочка приоритетов)`);
@@ -304,6 +316,12 @@ class TimeCalculator {
     
     for (let i = 0; i < rules.length; i++) {
       const rule = rules[i];
+      
+      // Пропускаем отключенные правила
+      if (rule.disabled) {
+        console.log(`[DEBUG] ${issueKey}: правило ${i + 1} отключено, пропускаем`);
+        continue;
+      }
       
       // Пропускаем правила цепочки (они уже обработаны)
       if (rule.ruleType === 'priority-chain') {

@@ -47,8 +47,13 @@ const TIME_UNITS = [
 ];
 
 let ruleIdCounter = 0;
+let countRuleIdCounter = 0;
+let boardIdCounter = 0;
 let boardColumns = []; // Хранилище для колонок доски
 let boardStatuses = {}; // Хранилище для статусов по колонкам {columnName: [statuses]}
+let boards = []; // Список настроенных досок
+let boardColumnsMap = {}; // Колонки по доскам {boardId: [columns]}
+let boardSwimlanesMap = {}; // Swimlanes по доскам {boardId: [swimlanes]}
 
 // Инициализация при загрузке страницы
 document.addEventListener('DOMContentLoaded', async function() {
@@ -65,7 +70,30 @@ async function loadSettings() {
   if (result.settings) {
     // Загружаем основные настройки
     document.getElementById('jiraUrl').value = result.settings.jiraUrl || 'https://jira.tochka.com/';
-    document.getElementById('boardId').value = result.settings.boardId || '2358';
+    
+    // Загружаем доски (новая структура)
+    if (result.settings.boards && result.settings.boards.length > 0) {
+      boards = result.settings.boards;
+      console.log('Загружены доски:', boards.length);
+    } else if (result.settings.boardId) {
+      // Миграция со старой структуры
+      boards = [{
+        id: result.settings.boardId,
+        name: 'Основная доска',
+        isDefault: true
+      }];
+      console.log('Мигрированы настройки доски со старой структуры');
+    } else {
+      // Инициализация по умолчанию
+      boards = [{
+        id: '2358',
+        name: 'Основная доска',
+        isDefault: true
+      }];
+    }
+    
+    // Отрисовываем доски
+    updateBoardsUI();
     
     // Загружаем настройки мониторинга
     const checkMode = result.settings.checkMode || 'auto';
@@ -77,11 +105,14 @@ async function loadSettings() {
     // Показываем/скрываем поле интервала в зависимости от режима
     toggleCheckIntervalVisibility(checkMode);
     
-    // Загружаем сохраненные колонки, если есть
+    // Загружаем сохраненные колонки для основной доски, если есть
     if (result.boardColumns && result.boardColumns.length > 0) {
-      boardColumns = result.boardColumns;
-      console.log('Загружены сохраненные колонки:', boardColumns.length);
-      showStatusMini('columnsStatus', 'success', `✅ Загружено: ${boardColumns.length} колонок`);
+      const defaultBoard = boards.find(b => b.isDefault) || boards[0];
+      if (defaultBoard) {
+        boardColumnsMap[defaultBoard.id] = result.boardColumns;
+        boardColumns = result.boardColumns; // Для обратной совместимости
+        console.log('Загружены сохраненные колонки для основной доски:', boardColumns.length);
+      }
     }
     
     // Загружаем сохраненные статусы, если есть
@@ -97,12 +128,16 @@ async function loadSettings() {
       showStatusMini('prioritiesStatus', 'success', `✅ Загружено: ${PRIORITIES.length} приоритетов (${PRIORITIES.map(p => p.name).join(', ')})`);
     }
     
-    // Загружаем правила
+    // Загружаем правила приоритетов
     const rules = result.settings.rules || [];
     rules.forEach(rule => addRuleToUI(rule));
+    
+    // Загружаем правила подсчета
+    const countRules = result.settings.countRules || [];
+    countRules.forEach(countRule => addCountRuleToUI(countRule));
   }
   
-  // Если нет правил, добавляем одно пустое
+  // Если нет правил приоритетов, добавляем одно пустое
   if (document.querySelectorAll('.rule-item').length === 0) {
     addRuleToUI();
   }
@@ -112,11 +147,12 @@ async function loadSettings() {
  * Инициализирует обработчики событий
  */
 function initializeEventListeners() {
+  document.getElementById('addBoard').addEventListener('click', () => addBoardToUI());
   document.getElementById('addRule').addEventListener('click', () => addRuleToUI());
+  document.getElementById('addCountRule').addEventListener('click', () => addCountRuleToUI());
   document.getElementById('saveSettings').addEventListener('click', saveSettings);
   document.getElementById('resetSettings').addEventListener('click', resetSettings);
   document.getElementById('testConnection').addEventListener('click', testConnection);
-  document.getElementById('loadColumnsBtn').addEventListener('click', loadBoardColumns);
   document.getElementById('loadPrioritiesBtn').addEventListener('click', loadJiraPriorities);
   
   // Обработчик изменения режима проверки
@@ -158,6 +194,7 @@ function addRuleToUI(rule = null) {
   const targetStatus = rule?.targetStatus || '';
   const targetPriority = rule?.targetPriority || 'High';
   const steps = rule?.steps || [];
+  const disabled = rule?.disabled || false; // Состояние отключения правила
   
   // Получаем статусы для выбранной колонки
   const columnStatuses = columnName && boardStatuses[columnName] ? boardStatuses[columnName] : [];
@@ -165,9 +202,19 @@ function addRuleToUI(rule = null) {
   ruleElement.innerHTML = `
     <div class="rule-header">
       <h4>Правило ${rulesContainer.children.length + 1}</h4>
-      <button class="btn-icon btn-remove" data-rule-id="${ruleId}" title="Удалить правило">
-        🗑️
-      </button>
+      <div class="rule-controls">
+        <label class="rule-disable-label">
+          <input 
+            type="checkbox" 
+            class="rule-disable-checkbox" 
+            ${disabled ? 'checked' : ''}
+          >
+          Отключить правило
+        </label>
+        <button class="btn-icon btn-remove" data-rule-id="${ruleId}" title="Удалить правило">
+          🗑️
+        </button>
+      </div>
     </div>
     
     <div class="rule-fields">
@@ -304,6 +351,22 @@ function addRuleToUI(rule = null) {
   // Добавляем обработчик удаления
   const removeBtn = ruleElement.querySelector('.btn-remove');
   removeBtn.addEventListener('click', () => removeRule(ruleId));
+  
+  // Добавляем обработчик отключения правила
+  const disableCheckbox = ruleElement.querySelector('.rule-disable-checkbox');
+  disableCheckbox.addEventListener('change', (e) => {
+    const isDisabled = e.target.checked;
+    if (isDisabled) {
+      ruleElement.classList.add('disabled');
+    } else {
+      ruleElement.classList.remove('disabled');
+    }
+  });
+  
+  // Применяем начальное состояние отключения
+  if (disabled) {
+    ruleElement.classList.add('disabled');
+  }
   
   // Добавляем обработчик изменения типа правила
   const ruleTypeSelect = ruleElement.querySelector('.rule-type');
@@ -537,6 +600,7 @@ function collectRules() {
     const ruleType = ruleElement.querySelector('.rule-type').value;
     const columnName = ruleElement.querySelector('.rule-column').value.trim();
     const sourceStatus = ruleElement.querySelector('.rule-source-status').value.trim();
+    const disabled = ruleElement.querySelector('.rule-disable-checkbox').checked;
     
     // Валидация колонки (обязательна для всех типов)
     if (!columnName) {
@@ -573,7 +637,8 @@ function collectRules() {
       const rule = {
         ruleType: 'priority-chain',
         columnName,
-        steps
+        steps,
+        disabled
       };
       
       // Добавляем опциональный sourceStatus
@@ -608,7 +673,8 @@ function collectRules() {
         columnName,
         maxTime,
         timeUnit,
-        actionType
+        actionType,
+        disabled
       };
       
       // Добавляем опциональные поля
@@ -636,14 +702,44 @@ function collectRules() {
 }
 
 /**
+ * Собирает настройки досок из UI
+ */
+function collectBoards() {
+  const boardElements = document.querySelectorAll('.board-item');
+  const collectedBoards = [];
+  
+  boardElements.forEach(boardElement => {
+    const id = boardElement.querySelector('.board-id-input').value.trim();
+    const name = boardElement.querySelector('.board-name-input').value.trim();
+    const isDefault = boardElement.querySelector('.board-default-checkbox').checked;
+    
+    if (id) {
+      collectedBoards.push({
+        id,
+        name: name || `Доска ${id}`,
+        isDefault
+      });
+    }
+  });
+  
+  // Если ни одна доска не отмечена как основная, делаем первую основной
+  if (collectedBoards.length > 0 && !collectedBoards.some(b => b.isDefault)) {
+    collectedBoards[0].isDefault = true;
+  }
+  
+  return collectedBoards;
+}
+
+/**
  * Сохраняет настройки
  */
 async function saveSettings() {
   const jiraUrl = document.getElementById('jiraUrl').value.trim();
-  const boardId = document.getElementById('boardId').value.trim();
   const checkMode = document.getElementById('checkMode').value;
   const checkInterval = parseInt(document.getElementById('checkInterval').value);
+  const collectedBoards = collectBoards();
   const rules = collectRules();
+  const countRules = collectCountRules();
   
   // Валидация
   if (!jiraUrl) {
@@ -651,8 +747,8 @@ async function saveSettings() {
     return;
   }
   
-  if (!boardId) {
-    showStatus('saveStatus', 'error', 'Пожалуйста, укажите ID доски');
+  if (collectedBoards.length === 0) {
+    showStatus('saveStatus', 'error', 'Добавьте хотя бы одну доску');
     return;
   }
   
@@ -663,27 +759,36 @@ async function saveSettings() {
     }
   }
   
-  if (rules.length === 0) {
-    showStatus('saveStatus', 'error', 'Добавьте хотя бы одно правило мониторинга');
+  // Проверяем что есть хоть какие-то правила
+  if (rules.length === 0 && countRules.length === 0) {
+    showStatus('saveStatus', 'error', 'Добавьте хотя бы одно правило (мониторинга приоритетов или подсчета задач)');
     return;
   }
   
   const settings = {
     jiraUrl: jiraUrl.replace(/\/$/, ''), // Убираем trailing slash
-    boardId,
+    boards: collectedBoards,
     checkMode,
     checkInterval: checkMode === 'auto' ? checkInterval : 15, // Сохраняем интервал только для авто-режима
-    rules
+    rules,
+    countRules
   };
   
   try {
     await chrome.storage.sync.set({ settings });
     
+    // Обновляем глобальный массив досок
+    boards = collectedBoards;
+    
     let message = '✅ Настройки успешно сохранены!';
+    message += `\n• Досок: ${collectedBoards.length}`;
+    message += `\n• Правил приоритетов: ${rules.length}`;
+    message += `\n• Правил подсчета: ${countRules.length}`;
+    
     if (checkMode === 'manual') {
-      message += ' (Автоматическая проверка отключена)';
+      message += '\n• Автоматическая проверка отключена';
     } else {
-      message += ` (Проверка каждые ${checkInterval} мин.)`;
+      message += `\n• Проверка каждые ${checkInterval} мин.`;
     }
     
     showStatus('saveStatus', 'success', message);
@@ -1093,6 +1198,609 @@ function updateRuleStatusSelects(ruleElement, statuses) {
   });
   
   console.log('Списки статусов обновлены');
+}
+
+/**
+ * Обновляет UI со списком досок
+ */
+function updateBoardsUI() {
+  const container = document.getElementById('boardsContainer');
+  container.innerHTML = '';
+  
+  boards.forEach((board, index) => {
+    const boardElement = document.createElement('div');
+    boardElement.className = 'board-item';
+    boardElement.dataset.boardIndex = index; // Используем индекс вместо ID
+    
+    boardElement.innerHTML = `
+      <div class="board-header">
+        <h4>${board.name || `Доска ${board.id || 'Новая'}`}</h4>
+        ${boards.length > 1 ? `<button class="btn-icon btn-remove-board" data-board-index="${index}" title="Удалить доску">🗑️</button>` : ''}
+      </div>
+      <div class="board-fields">
+        <div class="form-group">
+          <label>ID доски:</label>
+          <input 
+            type="text" 
+            class="board-id-input" 
+            value="${board.id}"
+            placeholder="2358"
+          >
+        </div>
+        <div class="form-group">
+          <label>Название доски:</label>
+          <input 
+            type="text" 
+            class="board-name-input" 
+            value="${board.name || ''}"
+            placeholder="Название доски"
+          >
+        </div>
+        <div class="form-group">
+          <label>
+            <input 
+              type="checkbox" 
+              class="board-default-checkbox"
+              ${board.isDefault ? 'checked' : ''}
+            >
+            Основная доска (для правил приоритетов)
+          </label>
+        </div>
+        <div class="board-actions">
+          <button class="btn-load-columns btn-secondary">
+            🔄 Загрузить колонки
+          </button>
+          <button class="btn-load-swimlanes btn-secondary">
+            🏊 Загрузить swimlanes
+          </button>
+        </div>
+        <div class="board-status" id="board-status-${index}"></div>
+      </div>
+    `;
+    
+    container.appendChild(boardElement);
+    
+    // Обработчики
+    if (boards.length > 1) {
+      const removeBtn = boardElement.querySelector('.btn-remove-board');
+      removeBtn.addEventListener('click', () => removeBoardByIndex(index));
+    }
+    
+    const loadColumnsBtn = boardElement.querySelector('.btn-load-columns');
+    loadColumnsBtn.addEventListener('click', () => {
+      // Читаем актуальное значение ID из input поля
+      const actualBoardId = boardElement.querySelector('.board-id-input').value.trim();
+      const statusElement = document.getElementById(`board-status-${index}`);
+      
+      if (actualBoardId) {
+        loadBoardColumnsForBoard(actualBoardId, statusElement);
+      } else {
+        showStatusInline(statusElement, 'error', '❌ Сначала укажите ID доски');
+      }
+    });
+    
+    const loadSwimlanesBtn = boardElement.querySelector('.btn-load-swimlanes');
+    loadSwimlanesBtn.addEventListener('click', () => {
+      // Читаем актуальное значение ID из input поля
+      const actualBoardId = boardElement.querySelector('.board-id-input').value.trim();
+      const statusElement = document.getElementById(`board-status-${index}`);
+      
+      if (actualBoardId) {
+        loadBoardSwimlanes(actualBoardId, statusElement);
+      } else {
+        showStatusInline(statusElement, 'error', '❌ Сначала укажите ID доски');
+      }
+    });
+    
+    const defaultCheckbox = boardElement.querySelector('.board-default-checkbox');
+    defaultCheckbox.addEventListener('change', (e) => {
+      if (e.target.checked) {
+        // Снимаем отметку с других досок
+        boards.forEach(b => b.isDefault = false);
+        board.isDefault = true;
+        updateBoardsUI();
+      }
+    });
+  });
+}
+
+/**
+ * Синхронизирует массив boards с актуальными данными из UI
+ */
+function syncBoardsFromUI() {
+  const boardElements = document.querySelectorAll('.board-item');
+  
+  boardElements.forEach((boardElement, index) => {
+    const id = boardElement.querySelector('.board-id-input').value.trim();
+    const name = boardElement.querySelector('.board-name-input').value.trim();
+    const isDefault = boardElement.querySelector('.board-default-checkbox').checked;
+    
+    if (boards[index]) {
+      boards[index].id = id;
+      boards[index].name = name || `Доска ${id}`;
+      boards[index].isDefault = isDefault;
+    }
+  });
+}
+
+/**
+ * Добавляет новую доску в UI
+ */
+function addBoardToUI() {
+  const newBoard = {
+    id: '',
+    name: 'Новая доска',
+    isDefault: boards.length === 0
+  };
+  
+  boards.push(newBoard);
+  updateBoardsUI();
+}
+
+/**
+ * Удаляет доску по индексу
+ */
+function removeBoardByIndex(index) {
+  if (boards.length === 1) {
+    alert('Нельзя удалить последнюю доску');
+    return;
+  }
+  
+  if (index >= 0 && index < boards.length) {
+    const board = boards[index];
+    const wasDefault = board.isDefault;
+    const boardId = board.id;
+    
+    boards.splice(index, 1);
+    
+    // Если удалили основную доску, делаем первую доску основной
+    if (wasDefault && boards.length > 0) {
+      boards[0].isDefault = true;
+    }
+    
+    // Удаляем связанные данные
+    if (boardId) {
+      delete boardColumnsMap[boardId];
+      delete boardSwimlanesMap[boardId];
+    }
+    
+    updateBoardsUI();
+    updateAllCountRulesBoards();
+  }
+}
+
+/**
+ * Загружает колонки для конкретной доски
+ */
+async function loadBoardColumnsForBoard(boardId, statusElement) {
+  const jiraUrl = document.getElementById('jiraUrl').value.trim();
+  
+  if (!jiraUrl || !boardId) {
+    showStatusInline(statusElement, 'error', '❌ Укажите URL Jira и ID доски');
+    return;
+  }
+  
+  try {
+    showStatusInline(statusElement, 'info', '⏳ Загрузка колонок...');
+    
+    const response = await chrome.runtime.sendMessage({
+      action: 'loadBoardColumns',
+      jiraUrl,
+      boardId
+    });
+    
+    if (response.success && response.columns) {
+      boardColumnsMap[boardId] = response.columns;
+      console.log(`Загружены колонки для доски ${boardId}:`, response.columns.length);
+      
+      showStatusInline(statusElement, 'success', `✅ Загружено: ${response.columns.length} колонок`);
+      
+      // Синхронизируем актуальные данные досок из UI
+      syncBoardsFromUI();
+      
+      // Обновляем правила приоритетов если это основная доска
+      const board = boards.find(b => b.id === boardId);
+      if (board && board.isDefault) {
+        boardColumns = response.columns;
+        updateAllRuleColumnSelects();
+      }
+      
+      // Обновляем правила подсчета для этой доски
+      updateCountRulesColumnsForBoard(boardId);
+      updateAllCountRulesBoards(); // Обновляем списки досок во всех правилах подсчета
+    } else {
+      showStatusInline(statusElement, 'warning', '⚠️ Колонки не найдены');
+    }
+  } catch (error) {
+    showStatusInline(statusElement, 'error', `❌ Ошибка: ${error.message}`);
+  }
+}
+
+/**
+ * Загружает swimlanes для конкретной доски
+ */
+async function loadBoardSwimlanes(boardId, statusElement) {
+  const jiraUrl = document.getElementById('jiraUrl').value.trim();
+  
+  if (!jiraUrl || !boardId) {
+    showStatusInline(statusElement, 'error', '❌ Укажите URL Jira и ID доски');
+    return;
+  }
+  
+  try {
+    showStatusInline(statusElement, 'info', '⏳ Загрузка swimlanes...');
+    
+    const response = await chrome.runtime.sendMessage({
+      action: 'loadBoardSwimlanes',
+      jiraUrl,
+      boardId
+    });
+    
+    if (response.success) {
+      const swimlanes = response.swimlanes || [];
+      boardSwimlanesMap[boardId] = swimlanes;
+      console.log(`Загружены swimlanes для доски ${boardId}:`, swimlanes.length);
+      
+      if (swimlanes.length > 0) {
+        showStatusInline(statusElement, 'success', `✅ Загружено: ${swimlanes.length} swimlanes`);
+      } else {
+        showStatusInline(statusElement, 'warning', '⚠️ Swimlanes не настроены. Можно ввести название вручную.');
+      }
+      
+      // Синхронизируем актуальные данные досок из UI
+      syncBoardsFromUI();
+      
+      // Обновляем правила подсчета для этой доски
+      updateCountRulesSwimlanesForBoard(boardId);
+      updateAllCountRulesBoards(); // Обновляем списки досок во всех правилах подсчета
+    } else {
+      showStatusInline(statusElement, 'warning', '⚠️ Swimlanes не найдены');
+    }
+  } catch (error) {
+    showStatusInline(statusElement, 'error', `❌ Ошибка: ${error.message}`);
+  }
+}
+
+/**
+ * Добавляет правило подсчета в UI
+ */
+function addCountRuleToUI(countRule = null) {
+  // Сначала синхронизируем массив boards с актуальными данными из UI
+  syncBoardsFromUI();
+  
+  const countRuleId = countRuleIdCounter++;
+  const container = document.getElementById('countRulesContainer');
+  
+  const boardId = countRule?.boardId || (boards.length > 0 && boards[0].id ? boards[0].id : '');
+  const swimlaneName = countRule?.swimlaneName || '';
+  const columnNames = countRule?.columnNames || [];
+  const threshold = countRule?.threshold || 3;
+  
+  const countRuleElement = document.createElement('div');
+  countRuleElement.className = 'count-rule-item';
+  countRuleElement.dataset.countRuleId = countRuleId;
+  
+  // Получаем колонки для выбранной доски
+  const boardColumns = boardColumnsMap[boardId] || [];
+  const boardSwimlanes = boardSwimlanesMap[boardId] || [];
+  
+  countRuleElement.innerHTML = `
+    <div class="count-rule-header">
+      <h4>Правило подсчета ${container.children.length + 1}</h4>
+      <button class="btn-icon btn-remove-count-rule" data-count-rule-id="${countRuleId}" title="Удалить правило">
+        🗑️
+      </button>
+    </div>
+    
+    <div class="count-rule-fields">
+      <div class="form-group">
+        <label>Доска:</label>
+        <select class="count-rule-board">
+          ${boards.map(board => `
+            <option value="${board.id}" ${board.id === boardId ? 'selected' : ''}>
+              ${board.name} (ID: ${board.id})
+            </option>
+          `).join('')}
+        </select>
+      </div>
+      
+      <div class="form-group">
+        <label>Swimlane:</label>
+        ${boardSwimlanes.length > 0 ? `
+          <select class="count-rule-swimlane">
+            <option value="">Введите вручную...</option>
+            ${boardSwimlanes.map(sl => `
+              <option value="${sl.name}" ${sl.name === swimlaneName ? 'selected' : ''}>
+                ${sl.name}
+              </option>
+            `).join('')}
+          </select>
+          <input 
+            type="text" 
+            class="count-rule-swimlane-input" 
+            placeholder="Например: Тестирование"
+            value="${swimlaneName}"
+            ${swimlaneName && boardSwimlanes.find(sl => sl.name === swimlaneName) ? 'style="display:none"' : ''}
+          >
+        ` : `
+          <input 
+            type="text" 
+            class="count-rule-swimlane-input" 
+            placeholder="Например: Тестирование"
+            value="${swimlaneName}"
+          >
+          <div style="margin-top: 8px;">
+            <small style="color: #ff9800;">⚠️ Swimlanes не загружены. Введите название вручную или загрузите swimlanes для доски (ID: ${boardId}).</small>
+          </div>
+        `}
+        <small>Название swimlane для фильтрации задач</small>
+      </div>
+      
+      <div class="form-group">
+        <label>Колонки (выберите несколько):</label>
+        <div class="multi-select-columns">
+          ${boardColumns.length > 0 ? boardColumns.map(col => `
+            <label class="checkbox-label">
+              <input 
+                type="checkbox" 
+                value="${col.name}"
+                ${columnNames.includes(col.name) ? 'checked' : ''}
+              >
+              ${col.name}
+            </label>
+          `).join('') : '<small>Сначала загрузите колонки для доски</small>'}
+        </div>
+      </div>
+      
+      <div class="form-group">
+        <label>Пороговое значение (≥):</label>
+        <input 
+          type="number" 
+          class="count-rule-threshold" 
+          placeholder="3"
+          min="1"
+          value="${threshold}"
+        >
+        <small>Уведомление при количестве задач ≥ этого значения</small>
+      </div>
+    </div>
+  `;
+  
+  container.appendChild(countRuleElement);
+  
+  // Обработчики
+  const removeBtn = countRuleElement.querySelector('.btn-remove-count-rule');
+  removeBtn.addEventListener('click', () => removeCountRule(countRuleId));
+  
+  const boardSelect = countRuleElement.querySelector('.count-rule-board');
+  boardSelect.addEventListener('change', (e) => {
+    const newBoardId = e.target.value;
+    // Перезагружаем правило с новой доской
+    const index = Array.from(container.children).indexOf(countRuleElement);
+    const currentRule = {
+      boardId: newBoardId,
+      swimlaneName: '',
+      columnNames: [],
+      threshold: threshold
+    };
+    countRuleElement.remove();
+    const newRule = addCountRuleToUI(currentRule);
+  });
+  
+  // Обработчик изменения swimlane select
+  const swimlaneSelect = countRuleElement.querySelector('.count-rule-swimlane');
+  const swimlaneInput = countRuleElement.querySelector('.count-rule-swimlane-input');
+  
+  if (swimlaneSelect) {
+    swimlaneSelect.addEventListener('change', (e) => {
+      if (e.target.value === '') {
+        // Выбрано "Введите вручную..." - показываем input
+        swimlaneInput.style.display = 'block';
+        swimlaneInput.value = '';
+      } else {
+        // Выбран конкретный swimlane - скрываем input и устанавливаем значение
+        swimlaneInput.style.display = 'none';
+        swimlaneInput.value = e.target.value;
+      }
+    });
+  }
+}
+
+/**
+ * Удаляет правило подсчета
+ */
+function removeCountRule(countRuleId) {
+  const countRuleElement = document.querySelector(`.count-rule-item[data-count-rule-id="${countRuleId}"]`);
+  if (countRuleElement) {
+    countRuleElement.remove();
+    updateCountRuleNumbers();
+  }
+}
+
+/**
+ * Обновляет номера правил подсчета
+ */
+function updateCountRuleNumbers() {
+  const countRules = document.querySelectorAll('.count-rule-item');
+  countRules.forEach((rule, index) => {
+    const header = rule.querySelector('.count-rule-header h4');
+    header.textContent = `Правило подсчета ${index + 1}`;
+  });
+}
+
+/**
+ * Собирает правила подсчета из UI
+ */
+function collectCountRules() {
+  const countRules = [];
+  const countRuleElements = document.querySelectorAll('.count-rule-item');
+  
+  countRuleElements.forEach(ruleElement => {
+    const boardId = ruleElement.querySelector('.count-rule-board').value;
+    const swimlaneInput = ruleElement.querySelector('.count-rule-swimlane-input');
+    const swimlaneName = swimlaneInput.value.trim();
+    const threshold = parseInt(ruleElement.querySelector('.count-rule-threshold').value);
+    
+    // Собираем выбранные колонки
+    const columnCheckboxes = ruleElement.querySelectorAll('.multi-select-columns input[type="checkbox"]:checked');
+    const columnNames = Array.from(columnCheckboxes).map(cb => cb.value);
+    
+    // Валидация
+    if (!boardId || boardId === 'undefined' || boardId === '' || !swimlaneName || columnNames.length === 0 || !threshold || threshold < 1) {
+      console.warn('Пропущено невалидное правило подсчета:', { boardId, swimlaneName, columnNames, threshold });
+      return; // Пропускаем невалидное правило
+    }
+    
+    countRules.push({
+      boardId,
+      swimlaneName,
+      columnNames,
+      threshold,
+      operator: '>='
+    });
+  });
+  
+  return countRules;
+}
+
+/**
+ * Обновляет выпадающие списки досок во всех правилах подсчета
+ */
+function updateAllCountRulesBoards() {
+  // Сначала синхронизируем данные
+  syncBoardsFromUI();
+  
+  const countRuleElements = document.querySelectorAll('.count-rule-item');
+  countRuleElements.forEach(ruleElement => {
+    const boardSelect = ruleElement.querySelector('.count-rule-board');
+    const currentBoardId = boardSelect.value;
+    
+    boardSelect.innerHTML = boards.map(board => `
+      <option value="${board.id}" ${board.id === currentBoardId ? 'selected' : ''}>
+        ${board.name || 'Доска ' + board.id} (ID: ${board.id})
+      </option>
+    `).join('');
+  });
+}
+
+/**
+ * Обновляет колонки в правилах подсчета для конкретной доски
+ */
+function updateCountRulesColumnsForBoard(boardId) {
+  const columns = boardColumnsMap[boardId] || [];
+  const countRuleElements = document.querySelectorAll('.count-rule-item');
+  
+  countRuleElements.forEach(ruleElement => {
+    const ruleBoard = ruleElement.querySelector('.count-rule-board').value;
+    if (ruleBoard === boardId) {
+      const columnsContainer = ruleElement.querySelector('.multi-select-columns');
+      const currentlySelected = Array.from(columnsContainer.querySelectorAll('input:checked')).map(cb => cb.value);
+      
+      columnsContainer.innerHTML = columns.map(col => `
+        <label class="checkbox-label">
+          <input 
+            type="checkbox" 
+            value="${col.name}"
+            ${currentlySelected.includes(col.name) ? 'checked' : ''}
+          >
+          ${col.name}
+        </label>
+      `).join('');
+    }
+  });
+}
+
+/**
+ * Обновляет swimlanes в правилах подсчета для конкретной доски
+ */
+function updateCountRulesSwimlanesForBoard(boardId) {
+  const swimlanes = boardSwimlanesMap[boardId] || [];
+  const countRuleElements = document.querySelectorAll('.count-rule-item');
+  
+  countRuleElements.forEach(ruleElement => {
+    const ruleBoard = ruleElement.querySelector('.count-rule-board').value;
+    if (ruleBoard === boardId) {
+      const swimlaneInput = ruleElement.querySelector('.count-rule-swimlane-input');
+      if (!swimlaneInput) return;
+      
+      const formGroup = swimlaneInput.closest('.form-group');
+      if (!formGroup) return;
+      
+      const currentValue = swimlaneInput.value;
+      
+      // Пересоздаем весь form-group для swimlane
+      if (swimlanes.length > 0) {
+        // Есть swimlanes - показываем select + input
+        formGroup.innerHTML = `
+          <label>Swimlane:</label>
+          <select class="count-rule-swimlane">
+            <option value="">Введите вручную...</option>
+            ${swimlanes.map(sl => `
+              <option value="${sl.name}" ${sl.name === currentValue ? 'selected' : ''}>
+                ${sl.name}
+              </option>
+            `).join('')}
+          </select>
+          <input 
+            type="text" 
+            class="count-rule-swimlane-input" 
+            placeholder="Например: Тестирование"
+            value="${currentValue}"
+            ${currentValue && swimlanes.find(sl => sl.name === currentValue) ? 'style="display:none"' : ''}
+          >
+          <small>Название swimlane для фильтрации задач</small>
+        `;
+        
+        // Добавляем обработчик для нового select
+        const newSwimLaneSelect = formGroup.querySelector('.count-rule-swimlane');
+        const newSwimLaneInput = formGroup.querySelector('.count-rule-swimlane-input');
+        
+        if (newSwimLaneSelect) {
+          newSwimLaneSelect.addEventListener('change', (e) => {
+            if (e.target.value === '') {
+              // Выбрано "Введите вручную..." - показываем input
+              newSwimLaneInput.style.display = 'block';
+              newSwimLaneInput.value = '';
+            } else {
+              // Выбран конкретный swimlane - скрываем input и устанавливаем значение
+              newSwimLaneInput.style.display = 'none';
+              newSwimLaneInput.value = e.target.value;
+            }
+          });
+        }
+      } else {
+        // Нет swimlanes - показываем только input с предупреждением
+        formGroup.innerHTML = `
+          <label>Swimlane:</label>
+          <input 
+            type="text" 
+            class="count-rule-swimlane-input" 
+            placeholder="Например: Тестирование"
+            value="${currentValue}"
+          >
+          <div style="margin-top: 8px;">
+            <small style="color: #ff9800;">⚠️ Swimlanes не загружены. Введите название вручную или загрузите swimlanes для доски (ID: ${boardId}).</small>
+          </div>
+          <small>Название swimlane для фильтрации задач</small>
+        `;
+      }
+    }
+  });
+}
+
+/**
+ * Показывает статус в inline элементе
+ */
+function showStatusInline(element, type, message) {
+  element.textContent = message;
+  element.className = `status-mini status-${type}`;
+  element.style.display = 'block';
+  
+  if (type === 'success' || type === 'info') {
+    setTimeout(() => {
+      element.style.display = 'none';
+    }, 5000);
+  }
 }
 
 /**
