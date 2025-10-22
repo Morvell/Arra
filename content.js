@@ -4,6 +4,10 @@ console.log('Jira Kanban Monitor content script загружен');
 
 let currentBoardId = null;
 let isOnBoardPage = false;
+let lastAutoCheckBoardId = null; // Для предотвращения повторных автопроверок
+let autoCheckInProgress = false; // Флаг выполнения проверки
+let autoCheckCooldown = null; // Таймер для кулдауна между проверками
+let autoCheckDebounceTimer = null; // Таймер для дебаунсинга вызовов
 
 /**
  * Проверяет, находится ли пользователь на странице Kanban доски
@@ -39,7 +43,7 @@ function checkIfOnBoardPage() {
 /**
  * Уведомляет background о статусе доски
  */
-function notifyBoardStatus() {
+async function notifyBoardStatus() {
   chrome.runtime.sendMessage({
     action: 'boardStatusChanged',
     isOnBoard: isOnBoardPage,
@@ -50,6 +54,108 @@ function notifyBoardStatus() {
       console.error('Ошибка отправки сообщения:', chrome.runtime.lastError);
     }
   });
+  
+  // Проверяем настройку автоматической проверки при заходе на доску с дебаунсингом
+  if (isOnBoardPage && currentBoardId) {
+    // Очищаем предыдущий таймер
+    if (autoCheckDebounceTimer) {
+      clearTimeout(autoCheckDebounceTimer);
+    }
+    
+    // Запускаем новый таймер (дебаунс 1 секунда)
+    autoCheckDebounceTimer = setTimeout(async () => {
+      autoCheckDebounceTimer = null;
+      await checkAutoRunOnBoardVisit();
+    }, 1000);
+  }
+}
+
+/**
+ * Проверяет и запускает автоматическую проверку при заходе на основную доску
+ */
+async function checkAutoRunOnBoardVisit() {
+  // Ранняя проверка флагов (до асинхронных операций) для предотвращения гонки условий
+  if (autoCheckInProgress) {
+    console.log('[AUTO-CHECK] Проверка уже выполняется, пропускаем');
+    return;
+  }
+  
+  if (autoCheckCooldown) {
+    console.log('[AUTO-CHECK] Кулдаун активен, пропускаем запуск');
+    return;
+  }
+  
+  if (lastAutoCheckBoardId === currentBoardId) {
+    console.log('[AUTO-CHECK] Автоматическая проверка уже выполнялась для доски', currentBoardId);
+    return;
+  }
+  
+  try {
+    const { settings } = await chrome.storage.sync.get(['settings']);
+    
+    if (!settings || !settings.autoCheckOnBoardVisit) {
+      return; // Настройка не включена
+    }
+    
+    // Получаем основную доску
+    const defaultBoard = settings.boards?.find(b => b.isDefault) || 
+                         settings.boards?.[0] || 
+                         { id: settings.boardId };
+    
+    if (!defaultBoard || !defaultBoard.id) {
+      return;
+    }
+    
+    // Проверяем, что мы на основной доске
+    if (currentBoardId === defaultBoard.id) {
+      console.log('[AUTO-CHECK] Запуск автоматической проверки при заходе на основную доску', defaultBoard.id);
+      
+      // Устанавливаем флаги СРАЗУ (синхронно)
+      lastAutoCheckBoardId = currentBoardId;
+      autoCheckInProgress = true;
+      
+      // Устанавливаем кулдаун на 10 секунд (защита от повторных запусков при множественных событиях загрузки)
+      autoCheckCooldown = setTimeout(() => {
+        autoCheckCooldown = null;
+        console.log('[AUTO-CHECK] Кулдаун завершен');
+      }, 10000);
+      
+      // Запускаем проверку через background
+      chrome.runtime.sendMessage({ action: 'manualCheck' }, (response) => {
+        autoCheckInProgress = false; // Сбрасываем флаг выполнения
+        
+        if (chrome.runtime.lastError) {
+          console.error('[AUTO-CHECK] Ошибка запуска автоматической проверки:', chrome.runtime.lastError);
+        } else if (response && response.success) {
+          console.log('[AUTO-CHECK] Автоматическая проверка при заходе на доску выполнена успешно');
+        } else {
+          console.error('[AUTO-CHECK] Ошибка автоматической проверки:', response?.error);
+        }
+      });
+    } else {
+      // Если ушли с основной доски, сбрасываем флаги
+      if (lastAutoCheckBoardId !== null) {
+        console.log('[AUTO-CHECK] Покинули основную доску, сброс флагов автопроверки');
+        lastAutoCheckBoardId = null;
+        autoCheckInProgress = false;
+        
+        // Очищаем кулдаун
+        if (autoCheckCooldown) {
+          clearTimeout(autoCheckCooldown);
+          autoCheckCooldown = null;
+        }
+        
+        // Очищаем дебаунс таймер
+        if (autoCheckDebounceTimer) {
+          clearTimeout(autoCheckDebounceTimer);
+          autoCheckDebounceTimer = null;
+        }
+      }
+    }
+  } catch (error) {
+    console.error('[AUTO-CHECK] Ошибка при проверке автоматического запуска:', error);
+    autoCheckInProgress = false; // Сбрасываем флаг в случае ошибки
+  }
 }
 
 /**

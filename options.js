@@ -98,9 +98,11 @@ async function loadSettings() {
     // Загружаем настройки мониторинга
     const checkMode = result.settings.checkMode || 'auto';
     const checkInterval = result.settings.checkInterval || 15;
+    const autoCheckOnBoardVisit = result.settings.autoCheckOnBoardVisit || false;
     
     document.getElementById('checkMode').value = checkMode;
     document.getElementById('checkInterval').value = checkInterval;
+    document.getElementById('autoCheckOnBoardVisit').checked = autoCheckOnBoardVisit;
     
     // Показываем/скрываем поле интервала в зависимости от режима
     toggleCheckIntervalVisibility(checkMode);
@@ -803,6 +805,7 @@ async function saveSettings() {
   const jiraUrl = document.getElementById('jiraUrl').value.trim();
   const checkMode = document.getElementById('checkMode').value;
   const checkInterval = parseInt(document.getElementById('checkInterval').value);
+  const autoCheckOnBoardVisit = document.getElementById('autoCheckOnBoardVisit').checked;
   const collectedBoards = collectBoards();
   const rules = collectRules();
   const countRules = collectCountRules();
@@ -836,6 +839,7 @@ async function saveSettings() {
     boards: collectedBoards,
     checkMode,
     checkInterval: checkMode === 'auto' ? checkInterval : 15, // Сохраняем интервал только для авто-режима
+    autoCheckOnBoardVisit,
     rules,
     countRules
   };

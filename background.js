@@ -30,6 +30,7 @@ chrome.runtime.onInstalled.addListener(async function(details) {
         ],
         checkMode: 'auto',
         checkInterval: 15,
+        autoCheckOnBoardVisit: false,
         rules: [],
         countRules: []
       }
@@ -87,6 +88,13 @@ async function migrateSettings() {
     if (!settings.countRules) {
       console.log('Миграция: добавление countRules[]');
       settings.countRules = [];
+      needsSave = true;
+    }
+    
+    // Добавление autoCheckOnBoardVisit если отсутствует
+    if (settings.autoCheckOnBoardVisit === undefined) {
+      console.log('Миграция: добавление autoCheckOnBoardVisit');
+      settings.autoCheckOnBoardVisit = false;
       needsSave = true;
     }
     

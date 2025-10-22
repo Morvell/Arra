@@ -13,8 +13,9 @@ class TimeCalculator {
     // Ищем последний переход в текущий статус
     let transitionTime = null;
     
-    // Changelog отсортирован от нового к старому, поэтому идем от конца к началу
-    for (let i = changelog.length - 1; i >= 0; i--) {
+    // Changelog отсортирован хронологически (от старого к новому), поэтому идем от начала к концу
+    // чтобы найти ПОСЛЕДНИЙ переход в текущий статус
+    for (let i = 0; i < changelog.length; i++) {
       const history = changelog[i];
       const statusChange = history.items.find(item => 
         item.field === 'status' && item.toString === currentStatus
@@ -22,7 +23,7 @@ class TimeCalculator {
       
       if (statusChange) {
         transitionTime = new Date(history.created);
-        break;
+        // НЕ делаем break - продолжаем искать более поздние переходы
       }
     }
     
@@ -55,7 +56,9 @@ class TimeCalculator {
     // Ищем последнее изменение приоритета
     let priorityChangeTime = null;
     
-    for (let i = changelog.length - 1; i >= 0; i--) {
+    // Changelog отсортирован хронологически (от старого к новому), поэтому идем от начала к концу
+    // чтобы найти ПОСЛЕДНЕЕ изменение приоритета
+    for (let i = 0; i < changelog.length; i++) {
       const history = changelog[i];
       const priorityChange = history.items.find(item => 
         item.field === 'priority' && item.toString === currentPriority
@@ -63,7 +66,7 @@ class TimeCalculator {
       
       if (priorityChange) {
         priorityChangeTime = new Date(history.created);
-        break;
+        // НЕ делаем break - продолжаем искать более поздние изменения
       }
     }
     
